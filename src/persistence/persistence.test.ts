@@ -51,7 +51,13 @@ function makeSampleProgress(): PersistedProgress {
     settings: {
       alwaysAutoFire: true,
       soundMuted: true,
+      autoDeployDrops: true,
     },
+    directives: {
+      ricochet: 2,
+      cryo: 1,
+    },
+    directivesClaimedCount: 3,
     lifetimeStats: {
       lifetimeKills: 150,
       lifetimeScrapEarned: 5200,

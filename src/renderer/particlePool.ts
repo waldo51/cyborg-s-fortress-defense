@@ -1,4 +1,4 @@
-import type { GameEvent } from '../engine/types';
+import type { GameEvent, Vector2D } from '../engine/types';
 
 interface SparkParticle {
   active: boolean;
@@ -31,6 +31,13 @@ interface DropBeamEffect {
   maxLife: number;
 }
 
+interface ArcEffect {
+  active: boolean;
+  points: Vector2D[];
+  life: number;
+  maxLife: number;
+}
+
 interface FloatingText {
   active: boolean;
   x: number;
@@ -46,16 +53,19 @@ interface FloatingText {
 const SPARK_POOL_SIZE = 320;
 const RING_POOL_SIZE = 64;
 const BEAM_POOL_SIZE = 12;
+const ARC_POOL_SIZE = 24;
 const TEXT_POOL_SIZE = 72;
 
 export class ParticlePool {
   private readonly sparks: SparkParticle[];
   private readonly rings: RingEffect[];
   private readonly beams: DropBeamEffect[];
+  private readonly arcs: ArcEffect[];
   private readonly texts: FloatingText[];
   private sparkCursor = 0;
   private ringCursor = 0;
   private beamCursor = 0;
+  private arcCursor = 0;
   private textCursor = 0;
   private wallFlashIntensity = 0;
 
@@ -91,6 +101,13 @@ export class ParticlePool {
       maxLife: 0.45,
     }));
 
+    this.arcs = Array.from({ length: ARC_POOL_SIZE }, () => ({
+      active: false,
+      points: [],
+      life: 0,
+      maxLife: 0.2,
+    }));
+
     this.texts = Array.from({ length: TEXT_POOL_SIZE }, () => ({
       active: false,
       x: 0,
@@ -108,6 +125,7 @@ export class ParticlePool {
     for (let i = 0; i < this.sparks.length; i++) this.sparks[i]!.active = false;
     for (let i = 0; i < this.rings.length; i++) this.rings[i]!.active = false;
     for (let i = 0; i < this.beams.length; i++) this.beams[i]!.active = false;
+    for (let i = 0; i < this.arcs.length; i++) this.arcs[i]!.active = false;
     for (let i = 0; i < this.texts.length; i++) this.texts[i]!.active = false;
     this.wallFlashIntensity = 0;
   }
@@ -220,11 +238,13 @@ export class ParticlePool {
 
         case 'SPLASH_DETONATED': {
           const color =
-            ev.unitType === 'hulk_scorcher' || ev.unitType === 'hulk_juggernaut'
-              ? '#FACC15'
-              : ev.unitType === 'factory_strider'
-                ? '#FF2E4C'
-                : '#F97316';
+            ev.unitType === 'volatile'
+              ? '#E879F9'
+              : ev.unitType === 'hulk_scorcher' || ev.unitType === 'hulk_juggernaut'
+                ? '#FACC15'
+                : ev.unitType === 'factory_strider'
+                  ? '#FF2E4C'
+                  : '#F97316';
           this.spawnRing(ev.x, ev.y, ev.radius, 0.28, color);
           for (let j = 0; j < 12; j++) {
             const angle = Math.random() * Math.PI * 2;
@@ -236,9 +256,14 @@ export class ParticlePool {
               Math.sin(angle) * speed,
               0.2 + Math.random() * 0.18,
               2.6,
-              j % 2 === 0 ? '#FB923C' : '#FDE047',
+              j % 2 === 0 ? color : '#FDE047',
             );
           }
+          break;
+        }
+
+        case 'ARC_STRUCK': {
+          this.spawnArc(ev.points);
           break;
         }
 
@@ -323,6 +348,13 @@ export class ParticlePool {
       if (b.life <= 0) b.active = false;
     }
 
+    for (let i = 0; i < this.arcs.length; i++) {
+      const a = this.arcs[i]!;
+      if (!a.active) continue;
+      a.life -= safeDt;
+      if (a.life <= 0) a.active = false;
+    }
+
     for (let i = 0; i < this.texts.length; i++) {
       const t = this.texts[i]!;
       if (!t.active) continue;
@@ -372,6 +404,34 @@ export class ParticlePool {
       ctx.globalAlpha = alpha * 0.2;
       ctx.fillStyle = r.color;
       ctx.fill();
+      ctx.restore();
+    }
+
+    // 1.5 Chain Arc Lightning polylines
+    for (let i = 0; i < this.arcs.length; i++) {
+      const a = this.arcs[i]!;
+      if (!a.active || a.points.length < 2) continue;
+      const alpha = Math.max(0, a.life / a.maxLife);
+      ctx.save();
+      ctx.globalAlpha = alpha * 0.9;
+      ctx.strokeStyle = '#38BDF8';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      const first = a.points[0]!;
+      ctx.moveTo(first.x, first.y);
+      for (let k = 1; k < a.points.length; k++) {
+        const prev = a.points[k - 1]!;
+        const curr = a.points[k]!;
+        const midX = (prev.x + curr.x) * 0.5 + (Math.random() - 0.5) * 14;
+        const midY = (prev.y + curr.y) * 0.5 + (Math.random() - 0.5) * 14;
+        ctx.lineTo(midX, midY);
+        ctx.lineTo(curr.x, curr.y);
+      }
+      ctx.stroke();
+
+      ctx.strokeStyle = '#F8FAFC';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
       ctx.restore();
     }
 
@@ -452,6 +512,15 @@ export class ParticlePool {
     b.width = width;
     b.life = maxLife;
     b.maxLife = maxLife;
+  }
+
+  private spawnArc(points: Vector2D[]): void {
+    const a = this.arcs[this.arcCursor]!;
+    this.arcCursor = (this.arcCursor + 1) % ARC_POOL_SIZE;
+    a.active = true;
+    a.points = points;
+    a.life = 0.22;
+    a.maxLife = 0.22;
   }
 
   private spawnText(

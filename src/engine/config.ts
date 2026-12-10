@@ -1,7 +1,9 @@
 import type {
   AutomatonUnitType,
+  DirectiveId,
   DropUnitType,
   EnemyType,
+  TurretEvolutionId,
   TurretPriority,
   TurretSlotIndex,
   WaveQueueItem,
@@ -30,7 +32,151 @@ export const TURRET_TURN_RATE_RAD_PER_SEC = Math.PI * 3; // 540 deg/s snappy tra
 export const TURRET_FIRE_CONE_RAD = (16 * Math.PI) / 180;
 
 export const MAX_UPGRADE_LEVEL = 100;
-export const SAVE_SCHEMA_VERSION = 2;
+export const MAX_DIRECTIVE_RANK = 5;
+export const DIRECTIVE_WAVE_INTERVAL = 5;
+export const TURRET_EVOLUTION_REQUIRED_LEVEL = 10;
+export const SAVE_SCHEMA_VERSION = 3;
+
+export interface DirectiveConfig {
+  readonly id: DirectiveId;
+  readonly name: string;
+  readonly shortTag: string;
+  readonly description: string;
+  readonly rankEffect: (rank: number) => string;
+}
+
+export const DIRECTIVE_CONFIGS: readonly DirectiveConfig[] = [
+  {
+    id: 'ricochet',
+    name: 'Ricochet Optics',
+    shortTag: 'RICOCHET',
+    description: 'Main blaster bolts bounce to nearby enemies on impact.',
+    rankEffect: (rank) => `+${rank} bounce${rank > 1 ? 's' : ''} (70% dmg)`,
+  },
+  {
+    id: 'cryo',
+    name: 'Cryo Rounds',
+    shortTag: 'CRYO',
+    description: 'All weapon hits chill human troops, slowing their advance.',
+    rankEffect: (rank) => `${Math.min(60, 25 + (rank - 1) * 8)}% slow (2.5s)`,
+  },
+  {
+    id: 'chain_arc',
+    name: 'Chain Arc Coil',
+    shortTag: 'ARC',
+    description: 'Periodically discharges crimson lightning across 3 enemies.',
+    rankEffect: (rank) => `Every ${Math.max(2, 7 - rank)} shots → 3 targets`,
+  },
+  {
+    id: 'thermite',
+    name: 'Thermite Burn',
+    shortTag: 'BURN',
+    description: 'Critical hits ignite enemies for % max HP burn damage.',
+    rankEffect: (rank) => `${(3.5 + (rank - 1) * 1.5).toFixed(1)}% max HP/s (3.5s)`,
+  },
+  {
+    id: 'volatile_kills',
+    name: 'Volatile Kills',
+    shortTag: 'VOLATILE',
+    description: 'Eliminated hostiles detonate in a chain-reaction plasma blast.',
+    rankEffect: (rank) => `${18 + (rank - 1) * 6}% max HP AoE (${42 + (rank - 1) * 8}px)`,
+  },
+  {
+    id: 'salvage_overclock',
+    name: 'Salvage Overclock',
+    shortTag: 'SALVAGE',
+    description: 'Extracts extra Scrap per kill and accelerates Orbital Drops.',
+    rankEffect: (rank) => `+${rank * 18}% Scrap · +${rank * 15}% Drop Recharge`,
+  },
+] as const;
+
+export function getDirectiveConfig(id: DirectiveId): DirectiveConfig {
+  return DIRECTIVE_CONFIGS.find((d) => d.id === id) ?? DIRECTIVE_CONFIGS[0]!;
+}
+
+export interface TurretEvolutionOption {
+  readonly id: TurretEvolutionId;
+  readonly name: string;
+  readonly summary: string;
+}
+
+export const TURRET_EVOLUTIONS: Record<
+  AutomatonUnitType,
+  readonly [TurretEvolutionOption, TurretEvolutionOption]
+> = {
+  scout_marauder: [
+    {
+      id: 'ricochet_carbine',
+      name: 'Ricochet Carbine',
+      summary: 'Bolts bounce to 1 nearby enemy on impact.',
+    },
+    {
+      id: 'cryo_suppressor',
+      name: 'Cryo Suppressor',
+      summary: 'Hits chill enemies, slowing speed by 35% for 2.5s.',
+    },
+  ],
+  grenadier: [
+    {
+      id: 'cluster_bomblets',
+      name: 'Cluster Bomblets',
+      summary: 'Blasts split into 3 secondary plasma bomblets.',
+    },
+    {
+      id: 'napalm_mortar',
+      name: 'Napalm Mortar',
+      summary: 'Leaves burning napalm pools on the field for 4.5s.',
+    },
+  ],
+  heavy_devastator: [
+    {
+      id: 'twin_salvo',
+      name: 'Twin Salvo',
+      summary: 'Fires 2 parallel laser bolts per shot.',
+    },
+    {
+      id: 'suppressing_shock',
+      name: 'Suppressing Shock',
+      summary: 'Slows targets 30% and shreds 15% enemy armor.',
+    },
+  ],
+  rocket_devastator: [
+    {
+      id: 'thermobaric',
+      name: 'Thermobaric Warhead',
+      summary: 'Rockets detonate in a 52px armor-piercing blast.',
+    },
+    {
+      id: 'rail_piercer',
+      name: 'Rail-Piercer Salvo',
+      summary: '+3 Pierce & 90% armor penetration through columns.',
+    },
+  ],
+  hulk_scorcher: [
+    {
+      id: 'inferno_wave',
+      name: 'Inferno Wave',
+      summary: 'Plasma blasts ignite all targets for 6% max HP/s burn.',
+    },
+    {
+      id: 'meltdown_nova',
+      name: 'Meltdown Nova',
+      summary: '+45px blast radius & +35% raw plasma damage.',
+    },
+  ],
+  shredder_autocannon: [
+    {
+      id: 'arc_vulcan',
+      name: 'Arc Vulcan',
+      summary: 'Every 4th round triggers Chain Arc lightning.',
+    },
+    {
+      id: 'du_rounds',
+      name: 'Depleted Uranium',
+      summary: '+2 Pierce, +35% damage, & 75% armor penetration.',
+    },
+  ],
+};
 
 export interface MultiShotTier {
   readonly cost: number;
@@ -70,13 +216,13 @@ export const MAIN_TOWER_CONFIG = {
 
 export const WALL_CONFIG = {
   baseMaxHp: 250,
-  hpPerLevel: 85,
+  hpPerLevel: 55,
   baseArmor: 0,
-  armorPerLevel: 3,
-  maxArmorSoakRatio: 0.75,
+  armorPerLevel: 1.5,
+  maxArmorSoakRatio: 0.6,
   baseRegenPerSec: 0,
-  regenPerLevel: 2.0,
-  maxRegenPerSec: 200,
+  regenPerLevel: 0.8,
+  maxRegenPerSec: 80,
 } as const;
 
 export interface TurretArchetypeConfig {

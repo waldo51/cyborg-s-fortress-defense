@@ -1,27 +1,83 @@
 import {
   AIM_MAX_RAD,
   AIM_MIN_RAD,
+  DIRECTIVE_CONFIGS,
+  DIRECTIVE_WAVE_INTERVAL,
   getDropConfig,
   MAIN_TOWER_CONFIG,
+  MAX_DIRECTIVE_RANK,
   MAX_UPGRADE_LEVEL,
   MULTI_SHOT_TIERS,
   SAVE_SCHEMA_VERSION,
   TURRET_ARCHETYPES,
+  TURRET_EVOLUTION_REQUIRED_LEVEL,
   WALL_CONFIG,
 } from './config';
 import type {
+  DirectiveId,
   DropSlotState,
   DropUnitType,
   GameState,
   MainTowerState,
   MainTowerUpgradeStat,
   PersistedProgress,
+  TurretEvolutionId,
   TurretSlotIndex,
   TurretSlotState,
   TurretUpgradeStat,
   WallState,
   WallUpgradeStat,
 } from './types';
+
+export function createEmptyDirectives(): Record<DirectiveId, number> {
+  return {
+    ricochet: 0,
+    cryo: 0,
+    chain_arc: 0,
+    thermite: 0,
+    volatile_kills: 0,
+    salvage_overclock: 0,
+  };
+}
+
+export function getUnclaimedDirectiveCount(
+  highestWave: number,
+  directivesClaimedCount: number,
+): number {
+  const earned = Math.floor(Math.max(0, highestWave) / DIRECTIVE_WAVE_INTERVAL);
+  return Math.max(0, earned - directivesClaimedCount);
+}
+
+export function getAvailableDirectiveChoices(
+  directives: Record<DirectiveId, number>,
+  seedIndex: number,
+): DirectiveId[] | null {
+  const eligible = DIRECTIVE_CONFIGS.map((c) => c.id).filter(
+    (id) => (directives[id] ?? 0) < MAX_DIRECTIVE_RANK,
+  );
+  if (eligible.length === 0) return null;
+  if (eligible.length <= 3) return eligible;
+
+  // Deterministic Fisher-Yates shuffle based on claim index
+  const pool = [...eligible];
+  let s = ((seedIndex + 1) * 2654435761) >>> 0;
+  for (let i = pool.length - 1; i > 0; i--) {
+    s = (1664525 * s + 1013904223) >>> 0;
+    const j = s % (i + 1);
+    const tmp = pool[i]!;
+    pool[i] = pool[j]!;
+    pool[j] = tmp;
+  }
+  return pool.slice(0, 3);
+}
+
+export function canEvolveTurret(slot: TurretSlotState): boolean {
+  return (
+    slot.isUnlocked &&
+    slot.evolution === null &&
+    slot.level >= TURRET_EVOLUTION_REQUIRED_LEVEL
+  );
+}
 
 export function clampAimAngle(angleRad: number): number {
   let normalized = angleRad;
@@ -191,17 +247,21 @@ export function getTurretUpgradeCost(
 export function computeTurretStats(
   slotIndex: TurretSlotIndex,
   levels: { damageLevel: number; fireRateLevel: number; rangeLevel: number },
+  evolution: TurretEvolutionId | null = null,
 ): Pick<TurretSlotState, 'damage' | 'cooldownMs' | 'range' | 'splashRadius' | 'level'> {
   const archetype = TURRET_ARCHETYPES[slotIndex];
   const dmgLvl = Math.max(1, Math.min(MAX_UPGRADE_LEVEL, levels.damageLevel));
   const frLvl = Math.max(1, Math.min(MAX_UPGRADE_LEVEL, levels.fireRateLevel));
   const rngLvl = Math.max(1, Math.min(MAX_UPGRADE_LEVEL, levels.rangeLevel));
 
-  const damage = Math.round(
+  const rawDamage =
     archetype.baseDamage +
-      (dmgLvl - 1) * archetype.damagePerLevel +
-      Math.pow(dmgLvl - 1, 1.38),
-  );
+    (dmgLvl - 1) * archetype.damagePerLevel +
+    Math.pow(dmgLvl - 1, 1.38);
+  const dmgMultiplier =
+    evolution === 'meltdown_nova' || evolution === 'du_rounds' ? 1.35 : 1;
+  const damage = Math.round(rawDamage * dmgMultiplier);
+
   const frProgress = (frLvl - 1) / (MAX_UPGRADE_LEVEL - 1);
   const cooldownMs = Math.max(
     archetype.minCooldownMs,
@@ -215,13 +275,19 @@ export function computeTurretStats(
     archetype.maxRange,
     Math.round(archetype.baseRange + (rngLvl - 1) * archetype.rangePerLevel),
   );
-  const splashRadius =
+  let splashRadius =
     archetype.baseSplashRadius > 0
       ? Math.round(
           archetype.baseSplashRadius +
             (dmgLvl - 1) * archetype.splashRadiusPerDamageLevel,
         )
       : 0;
+  if (evolution === 'thermobaric') {
+    splashRadius = Math.max(splashRadius, 52);
+  } else if (evolution === 'meltdown_nova') {
+    splashRadius += 45;
+  }
+
   const level = dmgLvl + frLvl + rngLvl - 2;
 
   return { damage, cooldownMs, range, splashRadius, level };
@@ -271,11 +337,11 @@ export function getWallSingleCost(
   if (currentLevel >= MAX_UPGRADE_LEVEL) return null;
   switch (stat) {
     case 'maxHp':
-      return Math.floor(55 * Math.pow(1.155, currentLevel - 1));
+      return Math.floor(120 * Math.pow(1.24, currentLevel - 1));
     case 'armor':
-      return Math.floor(85 * Math.pow(1.165, currentLevel - 1));
+      return Math.floor(220 * Math.pow(1.28, currentLevel - 1));
     case 'regen':
-      return Math.floor(100 * Math.pow(1.165, currentLevel - 1));
+      return Math.floor(260 * Math.pow(1.28, currentLevel - 1));
   }
 }
 
@@ -301,11 +367,13 @@ export function computeWallStats(levels: {
   const maxHp =
     WALL_CONFIG.baseMaxHp +
     (hpLvl - 1) * WALL_CONFIG.hpPerLevel +
-    Math.floor(Math.pow(hpLvl - 1, 1.5) * 4);
-  const armor = WALL_CONFIG.baseArmor + (armorLvl - 1) * WALL_CONFIG.armorPerLevel;
+    Math.floor(Math.pow(hpLvl - 1, 1.35) * 3);
+  const armor = Math.floor(
+    WALL_CONFIG.baseArmor + (armorLvl - 1) * WALL_CONFIG.armorPerLevel,
+  );
   const hpRegenPerSec = Math.min(
     WALL_CONFIG.maxRegenPerSec,
-    WALL_CONFIG.baseRegenPerSec + (regenLvl - 1) * WALL_CONFIG.regenPerLevel,
+    Number(((regenLvl - 1) * WALL_CONFIG.regenPerLevel).toFixed(1)),
   );
 
   return { maxHp, armor, hpRegenPerSec };
@@ -380,12 +448,15 @@ export function extractPersistedProgress(
       fireRateLevel: slot.fireRateLevel,
       rangeLevel: slot.rangeLevel,
       targetingPriority: slot.targetingPriority,
+      evolution: slot.evolution,
     })),
     dropSlots: state.dropSlots.map((drop) => ({
       dropType: drop.dropType,
       isUnlocked: drop.isUnlocked,
       level: drop.level,
     })),
+    directives: { ...state.directives },
+    directivesClaimedCount: state.directivesClaimedCount,
     wallUpgrades: {
       levelHp: state.wall.levelHp,
       levelArmor: state.wall.levelArmor,
@@ -394,6 +465,7 @@ export function extractPersistedProgress(
     settings: {
       alwaysAutoFire: state.aim.alwaysAutoFire,
       soundMuted,
+      autoDeployDrops: state.autoDeployDrops,
     },
     lifetimeStats: { ...state.stats },
     lastSavedAt: savedAtMs,

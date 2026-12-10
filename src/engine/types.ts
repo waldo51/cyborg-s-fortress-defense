@@ -24,6 +24,39 @@ export type TurretSlotIndex = 0 | 1 | 2 | 3 | 4 | 5;
 
 export type TurretPriority = 'nearest_to_wall' | 'lowest_hp' | 'highest_hp';
 
+export type DirectiveId =
+  | 'ricochet'
+  | 'cryo'
+  | 'chain_arc'
+  | 'thermite'
+  | 'volatile_kills'
+  | 'salvage_overclock';
+
+export type TurretEvolutionId =
+  | 'ricochet_carbine'
+  | 'cryo_suppressor'
+  | 'cluster_bomblets'
+  | 'napalm_mortar'
+  | 'twin_salvo'
+  | 'suppressing_shock'
+  | 'thermobaric'
+  | 'rail_piercer'
+  | 'inferno_wave'
+  | 'meltdown_nova'
+  | 'arc_vulcan'
+  | 'du_rounds';
+
+export interface HazardZoneEntity {
+  readonly id: string;
+  readonly x: number;
+  readonly y: number;
+  readonly radius: number;
+  readonly dps: number;
+  remainingMs: number;
+  readonly maxDurationMs: number;
+  tickAccumulatorMs: number;
+}
+
 export type MainTowerUpgradeStat =
   | 'damage'
   | 'fireRate'
@@ -54,6 +87,11 @@ export interface EnemyEntity {
   readonly armor: number; // 0.0 to 1.0
   readonly attackIntervalMs: number;
   attackCooldownMs: number;
+  slowFactor: number; // 0.0 to 0.7 (fraction speed reduced by Cryo)
+  slowRemainingMs: number;
+  burnDps: number; // Damage per second from Thermite / Napalm
+  burnRemainingMs: number;
+  armorShred: number; // 0.0 to 0.35 extra armor stripped by Suppressing Shock
 }
 
 export interface ProjectileEntity {
@@ -68,9 +106,16 @@ export interface ProjectileEntity {
   damage: number;
   readonly isCritical: boolean;
   pierceRemaining: number;
+  bouncesRemaining: number;
   hitEnemyIds: string[];
   splashRadius?: number;
   armorPenetration?: number;
+  applySlowFactor?: number;
+  applyBurnPctPerSec?: number;
+  applyArmorShred?: number;
+  spawnClusterCount?: number;
+  spawnNapalmZone?: boolean;
+  triggerChainArc?: boolean;
   readonly source: 'main_tower' | 'turret' | 'drop_unit';
   readonly sourceSlotIndex?: TurretSlotIndex;
   readonly sourceUnitType?: AutomatonUnitType;
@@ -95,6 +140,8 @@ export interface TurretSlotState {
   targetId: string | null;
   targetingPriority: TurretPriority;
   splashRadius: number;
+  evolution: TurretEvolutionId | null;
+  shotsFiredCount: number;
 }
 
 export interface DropSlotState {
@@ -203,9 +250,15 @@ export interface GameState {
     TurretSlotState,
   ];
   dropSlots: [DropSlotState, DropSlotState, DropSlotState, DropSlotState];
+  autoDeployDrops: boolean;
   deployedUnits: DeployedUnitEntity[];
+  hazardZones: HazardZoneEntity[];
   enemies: EnemyEntity[];
   projectiles: ProjectileEntity[];
+  directives: Record<DirectiveId, number>;
+  directivesClaimedCount: number;
+  pendingDirectiveChoices: DirectiveId[] | null;
+  mainShotCounter: number;
   wave: WaveState;
   stats: GameStats;
 }
@@ -233,10 +286,16 @@ export type GameAction =
       type: 'SET_TURRET_PRIORITY';
       payload: { slotIndex: TurretSlotIndex; priority: TurretPriority };
     }
+  | {
+      type: 'EVOLVE_TURRET';
+      payload: { slotIndex: TurretSlotIndex; evolution: TurretEvolutionId };
+    }
+  | { type: 'CHOOSE_DIRECTIVE'; payload: { directiveId: DirectiveId } }
   | { type: 'UPGRADE_WALL'; payload: { stat: WallUpgradeStat; count?: number } }
   | { type: 'UNLOCK_DROP'; payload: { dropType: DropUnitType } }
   | { type: 'UPGRADE_DROP'; payload: { dropType: DropUnitType; count?: number } }
   | { type: 'DEPLOY_DROP'; payload: { dropType: DropUnitType; x?: number; y?: number } }
+  | { type: 'TOGGLE_AUTO_DEPLOY_DROPS' }
   | { type: 'HYDRATE_SAVE'; payload: { progress: PersistedProgress } }
   | { type: 'RESET_SAVE' };
 
@@ -264,7 +323,11 @@ export type GameEvent =
       x: number;
       y: number;
       radius: number;
-      unitType: AutomatonUnitType | DropUnitType;
+      unitType: AutomatonUnitType | DropUnitType | 'volatile';
+    }
+  | {
+      type: 'ARC_STRUCK';
+      points: Vector2D[];
     }
   | {
       type: 'DROP_LANDED';
@@ -301,6 +364,7 @@ export interface PersistedTurretSlot {
   fireRateLevel?: number;
   rangeLevel?: number;
   targetingPriority: TurretPriority;
+  evolution?: TurretEvolutionId | null;
 }
 
 export interface PersistedDropSlot {
@@ -323,6 +387,8 @@ export interface PersistedProgress {
   };
   turretSlots: PersistedTurretSlot[];
   dropSlots: PersistedDropSlot[];
+  directives?: Partial<Record<DirectiveId, number>>;
+  directivesClaimedCount?: number;
   wallUpgrades: {
     levelHp: number;
     levelArmor: number;
@@ -331,6 +397,7 @@ export interface PersistedProgress {
   settings: {
     alwaysAutoFire: boolean;
     soundMuted: boolean;
+    autoDeployDrops?: boolean;
   };
   lifetimeStats: GameStats;
   lastSavedAt: number;

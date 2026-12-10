@@ -1,14 +1,19 @@
 import {
+  DIRECTIVE_CONFIGS,
   DROP_UNIT_CONFIGS,
+  MAX_DIRECTIVE_RANK,
   MAX_UPGRADE_LEVEL,
   SAVE_SCHEMA_VERSION,
   TURRET_ARCHETYPES,
+  TURRET_EVOLUTIONS,
 } from '../engine/config';
 import type {
   AutomatonUnitType,
+  DirectiveId,
   PersistedDropSlot,
   PersistedProgress,
   PersistedTurretSlot,
+  TurretEvolutionId,
   TurretPriority,
 } from '../engine/types';
 
@@ -85,6 +90,7 @@ export function migratePersistedProgress(raw: unknown): PersistedProgress | null
         fireRateLevel: 1,
         rangeLevel: 1,
         targetingPriority: archetype.defaultPriority,
+        evolution: null,
       };
     }
 
@@ -92,6 +98,12 @@ export function migratePersistedProgress(raw: unknown): PersistedProgress | null
     const damageLevel = asLevelInt(match.damageLevel, legacyLevel);
     const fireRateLevel = asLevelInt(match.fireRateLevel, legacyLevel);
     const rangeLevel = asLevelInt(match.rangeLevel, legacyLevel);
+    const validEvos = TURRET_EVOLUTIONS[archetype.unitType];
+    const evolution: TurretEvolutionId | null =
+      typeof match.evolution === 'string' &&
+      validEvos.some((e) => e.id === match.evolution)
+        ? (match.evolution as TurretEvolutionId)
+        : null;
 
     return {
       slotIndex: archetype.slotIndex,
@@ -102,8 +114,17 @@ export function migratePersistedProgress(raw: unknown): PersistedProgress | null
       fireRateLevel,
       rangeLevel,
       targetingPriority: asPriority(match.targetingPriority, archetype.defaultPriority),
+      evolution,
     };
   });
+
+  const directivesRaw = isRecord(raw.directives) ? raw.directives : {};
+  const migratedDirectives: Partial<Record<DirectiveId, number>> = {};
+  for (let i = 0; i < DIRECTIVE_CONFIGS.length; i++) {
+    const id = DIRECTIVE_CONFIGS[i]!.id;
+    const rank = asNonNegativeInt(directivesRaw[id], 0);
+    migratedDirectives[id] = Math.min(MAX_DIRECTIVE_RANK, rank);
+  }
 
   const migratedDrops: PersistedDropSlot[] = DROP_UNIT_CONFIGS.map((cfg) => {
     const match = rawDrops.find(
@@ -137,14 +158,17 @@ export function migratePersistedProgress(raw: unknown): PersistedProgress | null
     },
     turretSlots: migratedSlots,
     dropSlots: migratedDrops,
+    directives: migratedDirectives,
+    directivesClaimedCount: asNonNegativeInt(raw.directivesClaimedCount, 0),
     wallUpgrades: {
       levelHp: asLevelInt(wallRaw.levelHp, 1),
       levelArmor: asLevelInt(wallRaw.levelArmor, 1),
       levelRegen: asLevelInt(wallRaw.levelRegen, 1),
     },
     settings: {
-      alwaysAutoFire: Boolean(settingsRaw.alwaysAutoFire),
+      alwaysAutoFire: true,
       soundMuted: Boolean(settingsRaw.soundMuted),
+      autoDeployDrops: Boolean(settingsRaw.autoDeployDrops),
     },
     lifetimeStats: {
       lifetimeKills: asNonNegativeInt(statsRaw.lifetimeKills, 0),

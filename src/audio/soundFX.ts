@@ -44,6 +44,9 @@ class SoundFXController {
         case 'SPLASH_DETONATED':
           this.playExplosion(ev.unitType === 'factory_strider' ? 1.3 : 1);
           break;
+        case 'ARC_STRUCK':
+          this.playArcZap();
+          break;
         case 'DROP_LANDED':
           this.playOrbitalDropImpact();
           this.vibrate([25, 20, 40]);
@@ -153,6 +156,11 @@ class SoundFXController {
   private playExplosion(intensity: number): void {
     this.playTone('sawtooth', 160, 38, 0.18 * intensity, 0.085 * intensity);
     this.playTone('triangle', 95, 32, 0.22 * intensity, 0.075 * intensity);
+  }
+
+  private playArcZap(): void {
+    this.playTone('sawtooth', 1400, 620, 0.07, 0.045);
+    this.playTone('sine', 960, 1850, 0.05, 0.03, 0.02);
   }
 
   private playCritPing(): void {

@@ -5,6 +5,7 @@ import {
   Flame,
   Lock,
   Orbit,
+  RefreshCw,
   Rocket,
   Shield,
   Sparkles,
@@ -12,12 +13,16 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  DIRECTIVE_CONFIGS,
   DROP_UNIT_CONFIGS,
   MAX_UPGRADE_LEVEL,
   MULTI_SHOT_TIERS,
   TURRET_ARCHETYPES,
+  TURRET_EVOLUTION_REQUIRED_LEVEL,
+  TURRET_EVOLUTIONS,
 } from '../../engine/config';
 import {
+  canEvolveTurret,
   computeDropUnitCombatStats,
   formatCompactNumber,
   getDropUnlockCost,
@@ -191,7 +196,7 @@ export function UpgradeDrawer({ state, dispatch }: UpgradeDrawerProps) {
       stat: 'armor',
       label: 'Reinforced Plating',
       value: `-${state.wall.armor} dmg`,
-      subtext: `Lv.${state.wall.levelArmor}/${MAX_UPGRADE_LEVEL} (75% cap)`,
+      subtext: `Lv.${state.wall.levelArmor}/${MAX_UPGRADE_LEVEL} (60% cap)`,
       currentLevel: state.wall.levelArmor,
     },
     {
@@ -281,53 +286,69 @@ export function UpgradeDrawer({ state, dispatch }: UpgradeDrawerProps) {
       {/* Scrollable Upgrade Body */}
       <div className="flex-1 overflow-y-auto px-2 py-1.5">
         {activeTab === 'grunt' && (
-          <div className="grid grid-cols-2 gap-1.5">
-            {mainUpgradeRows.map((row, idx) => {
-              const singleCost = getMainTowerSingleCost(row.stat, row.currentLevel);
-              const bulk = previewBulkCost(
-                row.currentLevel,
-                row.maxLevel,
-                bulkCount,
-                (lvl) => getMainTowerSingleCost(row.stat, lvl),
-              );
-              const displayCost =
-                bulk && state.scrap >= bulk.totalCost ? bulk.totalCost : singleCost;
-              const suffix =
-                bulk && bulk.levelsBought > 1 && state.scrap >= bulk.totalCost
-                  ? ` (×${bulk.levelsBought})`
-                  : undefined;
-              const canAfford = singleCost !== null && state.scrap >= singleCost;
-              const isWide = idx === mainUpgradeRows.length - 1;
+          <div className="space-y-1.5">
+            {DIRECTIVE_CONFIGS.some((d) => (state.directives[d.id] ?? 0) > 0) && (
+              <div className="flex flex-wrap items-center gap-1 rounded-md border border-red-900/50 bg-red-950/25 px-2 py-1">
+                {DIRECTIVE_CONFIGS.filter((d) => (state.directives[d.id] ?? 0) > 0).map(
+                  (d) => (
+                    <span
+                      key={d.id}
+                      className="rounded bg-red-500/20 px-1.5 py-0.5 font-mono text-[8.5px] font-extrabold text-red-300"
+                    >
+                      {d.shortTag} R{state.directives[d.id]}
+                    </span>
+                  ),
+                )}
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-1.5">
+              {mainUpgradeRows.map((row, idx) => {
+                const singleCost = getMainTowerSingleCost(row.stat, row.currentLevel);
+                const bulk = previewBulkCost(
+                  row.currentLevel,
+                  row.maxLevel,
+                  bulkCount,
+                  (lvl) => getMainTowerSingleCost(row.stat, lvl),
+                );
+                const displayCost =
+                  bulk && state.scrap >= bulk.totalCost ? bulk.totalCost : singleCost;
+                const suffix =
+                  bulk && bulk.levelsBought > 1 && state.scrap >= bulk.totalCost
+                    ? ` (×${bulk.levelsBought})`
+                    : undefined;
+                const canAfford = singleCost !== null && state.scrap >= singleCost;
+                const isWide = idx === mainUpgradeRows.length - 1;
 
-              return (
-                <button
-                  key={row.stat}
-                  type="button"
-                  disabled={!canAfford}
-                  onClick={() => buyMain(row.stat)}
-                  className={`flex items-center justify-between gap-1.5 rounded-md border px-2 py-2 text-left transition ${
-                    isWide ? 'col-span-2' : ''
-                  } ${
-                    canAfford
-                      ? 'border-slate-600 bg-slate-900/95 hover:border-amber-400/70 active:scale-[0.99]'
-                      : 'border-slate-800/90 bg-slate-900/50 opacity-65'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1">
-                      <span className="truncate font-mono text-[10.5px] font-bold text-slate-100">
-                        {row.label}
-                      </span>
+                return (
+                  <button
+                    key={row.stat}
+                    type="button"
+                    disabled={!canAfford}
+                    onClick={() => buyMain(row.stat)}
+                    className={`flex items-center justify-between gap-1.5 rounded-md border px-2 py-2 text-left transition ${
+                      isWide ? 'col-span-2' : ''
+                    } ${
+                      canAfford
+                        ? 'border-slate-600 bg-slate-900/95 hover:border-amber-400/70 active:scale-[0.99]'
+                        : 'border-slate-800/90 bg-slate-900/50 opacity-65'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1">
+                        <span className="truncate font-mono text-[10.5px] font-bold text-slate-100">
+                          {row.label}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 font-mono text-[10px]">
+                        <span className="font-extrabold text-red-400">{row.value}</span>
+                        <span className="truncate text-slate-400">{row.subtext}</span>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1.5 font-mono text-[10px]">
-                      <span className="font-extrabold text-red-400">{row.value}</span>
-                      <span className="truncate text-slate-400">{row.subtext}</span>
-                    </div>
-                  </div>
-                  {renderCostBadge(displayCost, suffix)}
-                </button>
-              );
-            })}
+                    {renderCostBadge(displayCost, suffix)}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
 
@@ -391,6 +412,12 @@ export function UpgradeDrawer({ state, dispatch }: UpgradeDrawerProps) {
                 );
               }
 
+              const evoOptions = TURRET_EVOLUTIONS[slot.unitType];
+              const activeEvo = slot.evolution
+                ? evoOptions.find((o) => o.id === slot.evolution)
+                : null;
+              const readyToEvolve = canEvolveTurret(slot);
+
               return (
                 <div
                   key={slot.slotIndex}
@@ -405,11 +432,15 @@ export function UpgradeDrawer({ state, dispatch }: UpgradeDrawerProps) {
                       <span className="rounded bg-slate-800 px-1 py-0.5 font-mono text-[9px] font-bold text-slate-300">
                         L{slot.level}
                       </span>
-                      {slot.splashRadius > 0 && (
+                      {activeEvo ? (
+                        <span className="truncate rounded bg-emerald-500/20 px-1 py-0.5 font-mono text-[8.5px] font-extrabold text-emerald-300">
+                          {activeEvo.name}
+                        </span>
+                      ) : slot.splashRadius > 0 ? (
                         <span className="font-mono text-[9px] text-orange-300">
                           AoE {slot.splashRadius}px
                         </span>
-                      )}
+                      ) : null}
                     </div>
                     <button
                       type="button"
@@ -427,6 +458,37 @@ export function UpgradeDrawer({ state, dispatch }: UpgradeDrawerProps) {
                       {PRIORITY_LABELS[slot.targetingPriority]}
                     </button>
                   </div>
+
+                  {/* Branching Specialization Choice at Level 10 */}
+                  {readyToEvolve && (
+                    <div className="mb-1.5 rounded border border-amber-500/60 bg-amber-500/10 p-1.5">
+                      <div className="mb-1 font-mono text-[9px] font-extrabold uppercase tracking-wider text-amber-300">
+                        LV.{TURRET_EVOLUTION_REQUIRED_LEVEL} EVOLUTION READY — PICK SPECIALIZATION
+                      </div>
+                      <div className="grid grid-cols-2 gap-1">
+                        {evoOptions.map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              dispatch({
+                                type: 'EVOLVE_TURRET',
+                                payload: { slotIndex: slot.slotIndex, evolution: opt.id },
+                              })
+                            }
+                            className="rounded border border-amber-400/50 bg-slate-950/90 px-1.5 py-1 text-left font-mono transition hover:border-red-400 hover:bg-slate-900"
+                          >
+                            <div className="text-[9.5px] font-extrabold text-amber-200">
+                              {opt.name}
+                            </div>
+                            <div className="text-[8.5px] leading-tight text-slate-300">
+                              {opt.summary}
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-3 gap-1">
                     {(
@@ -488,6 +550,23 @@ export function UpgradeDrawer({ state, dispatch }: UpgradeDrawerProps) {
 
         {activeTab === 'drops' && (
           <div className="grid grid-cols-1 gap-1.5">
+            {unlockedDropCount > 0 && (
+              <button
+                type="button"
+                onClick={() => dispatch({ type: 'TOGGLE_AUTO_DEPLOY_DROPS' })}
+                className={`flex items-center justify-between rounded-md border px-2.5 py-1.5 font-mono text-[10px] font-extrabold uppercase transition ${
+                  state.autoDeployDrops
+                    ? 'border-emerald-500/70 bg-emerald-500/15 text-emerald-300'
+                    : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <span className="flex items-center gap-1.5">
+                  <RefreshCw className="h-3 w-3" />
+                  Auto-Deploy Unlocked Drops on Cooldown
+                </span>
+                <span>{state.autoDeployDrops ? 'ON' : 'OFF'}</span>
+              </button>
+            )}
             {state.dropSlots.map((slot) => {
               const cfg =
                 DROP_UNIT_CONFIGS.find((c) => c.dropType === slot.dropType) ??

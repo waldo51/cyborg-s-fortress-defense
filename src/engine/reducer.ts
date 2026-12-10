@@ -5,22 +5,28 @@ import {
   DEFAULT_AIM_RAD,
   DROP_UNIT_CONFIGS,
   getDropConfig,
+  MAX_DIRECTIVE_RANK,
   MAX_UPGRADE_LEVEL,
   MULTI_SHOT_TIERS,
   TURRET_ARCHETYPES,
-  WALL_Y,
+  TURRET_EVOLUTIONS,
 } from './config';
+import { executeOrbitalDrop } from './drops';
 import {
+  canEvolveTurret,
   clampAimAngle,
   computeDropUnitCombatStats,
   computeMainTowerStats,
   computeTurretStats,
   computeWallStats,
+  createEmptyDirectives,
+  getAvailableDirectiveChoices,
   getDropUnlockCost,
   getDropUpgradeCost,
   getMainTowerSingleCost,
   getTurretSingleCost,
   getTurretUnlockCost,
+  getUnclaimedDirectiveCount,
   getWallSingleCost,
   isDropWaveUnlocked,
   isTurretWaveUnlocked,
@@ -61,6 +67,8 @@ function createInitialTurretSlot(slotIndex: TurretSlotIndex): TurretSlotState {
     targetId: null,
     targetingPriority: archetype.defaultPriority,
     splashRadius: stats.splashRadius,
+    evolution: null,
+    shotsFiredCount: 0,
   };
 }
 
@@ -129,9 +137,15 @@ export function createInitialState(): GameState {
       createInitialDropSlot(DROP_UNIT_CONFIGS[2].dropType),
       createInitialDropSlot(DROP_UNIT_CONFIGS[3].dropType),
     ],
+    autoDeployDrops: false,
     deployedUnits: [],
+    hazardZones: [],
     enemies: [],
     projectiles: [],
+    directives: createEmptyDirectives(),
+    directivesClaimedCount: 0,
+    pendingDirectiveChoices: null,
+    mainShotCounter: 0,
     wave: {
       currentWave: 1,
       highestWave: 0,
@@ -161,6 +175,7 @@ function launchWave(state: GameState, targetWave: number): GameState {
     ...slot,
     currentCooldownMs: 0,
     targetId: null,
+    shotsFiredCount: 0,
   })) as GameState['turretSlots'];
 
   const resetDrops = state.dropSlots.map((drop) => ({
@@ -182,8 +197,10 @@ function launchWave(state: GameState, targetWave: number): GameState {
     turretSlots: resetSlots,
     dropSlots: resetDrops,
     deployedUnits: [],
+    hazardZones: [],
     enemies: [],
     projectiles: [],
+    mainShotCounter: 0,
     wave: {
       ...state.wave,
       currentWave: safeWave,
@@ -196,50 +213,6 @@ function launchWave(state: GameState, targetWave: number): GameState {
       spawnQueue: queue,
       nextSpawnDelayMs: 350,
     },
-  };
-}
-
-function chooseOptimalDropPoint(
-  state: GameState,
-  defaultY: number,
-  explicitX?: number,
-  explicitY?: number,
-): { x: number; y: number } {
-  if (explicitX !== undefined && explicitY !== undefined) {
-    return {
-      x: Math.max(44, Math.min(ARENA_WIDTH - 44, explicitX)),
-      y: Math.max(140, Math.min(WALL_Y - 56, explicitY)),
-    };
-  }
-
-  // Pick the most threatening/clustered living enemy in the upper/mid arena
-  const live = state.enemies.filter((e) => e.hp > 0 && e.y > 40);
-  if (live.length === 0) {
-    return { x: ARENA_WIDTH / 2, y: defaultY };
-  }
-
-  let bestEnemy = live[0]!;
-  let bestScore = -1;
-  for (let i = 0; i < live.length; i++) {
-    const candidate = live[i]!;
-    let clusterScore = candidate.y * 0.01 + (candidate.type === 'orbital_commander' ? 5 : 1);
-    for (let j = 0; j < live.length; j++) {
-      const other = live[j]!;
-      const dx = candidate.x - other.x;
-      const dy = candidate.y - other.y;
-      if (dx * dx + dy * dy <= 90 * 90) {
-        clusterScore += 1;
-      }
-    }
-    if (clusterScore > bestScore) {
-      bestScore = clusterScore;
-      bestEnemy = candidate;
-    }
-  }
-
-  return {
-    x: Math.max(48, Math.min(ARENA_WIDTH - 48, bestEnemy.x)),
-    y: Math.max(160, Math.min(WALL_Y - 58, Math.max(defaultY - 60, bestEnemy.y))),
   };
 }
 
@@ -476,7 +449,7 @@ export function reduceWithEvents(
 
       if (bought === 0) return { state, events: [] };
 
-      const derived = computeTurretStats(slotIndex, nextLevels);
+      const derived = computeTurretStats(slotIndex, nextLevels, currentSlot.evolution);
       const nextSlots = [...state.turretSlots] as GameState['turretSlots'];
       nextSlots[slotIndex] = {
         ...currentSlot,
@@ -516,6 +489,74 @@ export function reduceWithEvents(
           turretSlots: nextSlots,
         },
         events: [],
+      };
+    }
+
+    case 'EVOLVE_TURRET': {
+      const { slotIndex, evolution } = action.payload;
+      const currentSlot = state.turretSlots[slotIndex];
+      if (!canEvolveTurret(currentSlot)) return { state, events: [] };
+      const validOptions = TURRET_EVOLUTIONS[currentSlot.unitType];
+      if (!validOptions.some((opt) => opt.id === evolution)) {
+        return { state, events: [] };
+      }
+
+      const derived = computeTurretStats(
+        slotIndex,
+        {
+          damageLevel: currentSlot.damageLevel,
+          fireRateLevel: currentSlot.fireRateLevel,
+          rangeLevel: currentSlot.rangeLevel,
+        },
+        evolution,
+      );
+      const nextSlots = [...state.turretSlots] as GameState['turretSlots'];
+      nextSlots[slotIndex] = {
+        ...currentSlot,
+        evolution,
+        ...derived,
+      };
+      return {
+        state: {
+          ...state,
+          turretSlots: nextSlots,
+        },
+        events: [{ type: 'UPGRADE_PURCHASED', category: `evolve_${evolution}`, cost: 0 }],
+      };
+    }
+
+    case 'CHOOSE_DIRECTIVE': {
+      const { directiveId } = action.payload;
+      if (
+        !state.pendingDirectiveChoices ||
+        !state.pendingDirectiveChoices.includes(directiveId)
+      ) {
+        return { state, events: [] };
+      }
+      const currentRank = state.directives[directiveId] ?? 0;
+      if (currentRank >= MAX_DIRECTIVE_RANK) return { state, events: [] };
+
+      const nextDirectives = {
+        ...state.directives,
+        [directiveId]: currentRank + 1,
+      };
+      const nextClaimed = state.directivesClaimedCount + 1;
+      const remaining = getUnclaimedDirectiveCount(state.wave.highestWave, nextClaimed);
+      const nextChoices =
+        remaining > 0
+          ? getAvailableDirectiveChoices(nextDirectives, nextClaimed)
+          : null;
+
+      return {
+        state: {
+          ...state,
+          directives: nextDirectives,
+          directivesClaimedCount: nextClaimed,
+          pendingDirectiveChoices: nextChoices,
+        },
+        events: [
+          { type: 'UPGRADE_PURCHASED', category: `directive_${directiveId}`, cost: 0 },
+        ],
       };
     }
 
@@ -651,140 +692,22 @@ export function reduceWithEvents(
     }
 
     case 'DEPLOY_DROP': {
-      if (state.phase !== 'playing') return { state, events: [] };
-      const { dropType } = action.payload;
-      const idx = state.dropSlots.findIndex((d) => d.dropType === dropType);
-      if (idx < 0) return { state, events: [] };
-      const slot = state.dropSlots[idx]!;
-      if (!slot.isUnlocked || slot.currentCooldownMs > 0) return { state, events: [] };
-
-      const cfg = getDropConfig(dropType);
-      const combat = computeDropUnitCombatStats(dropType, slot.level);
-      const landing = chooseOptimalDropPoint(
+      return executeOrbitalDrop(
         state,
-        cfg.defaultDropY,
+        action.payload.dropType,
         action.payload.x,
         action.payload.y,
       );
+    }
 
-      let nextEntityId = state.nextEntityId;
-      const unitId = `d_${nextEntityId++}`;
-      const deployedUnit = {
-        id: unitId,
-        unitType: dropType,
-        x: landing.x,
-        y: landing.y,
-        radius: cfg.radius,
-        hp: combat.maxHp,
-        maxHp: combat.maxHp,
-        armor: cfg.armor,
-        damage: combat.damage,
-        range: cfg.range,
-        cooldownMs: combat.attackCooldownMs,
-        currentCooldownMs: 200,
-        splashRadius: cfg.splashRadius,
-        armorPenetration: cfg.armorPenetration,
-        projectileSpeed: cfg.projectileSpeed,
-        angleRad: -Math.PI / 2,
-        targetId: null,
-        spawnTimerMs: cfg.fabricatesDrones ? 2200 : 0,
-        lifetimeRemainingMs: cfg.lifetimeMs,
-        maxLifetimeMs: cfg.lifetimeMs,
-      };
-
-      // Orbital drop impact shockwave damages nearby enemies
-      const events: GameEvent[] = [
-        {
-          type: 'DROP_LANDED',
-          dropType,
-          x: landing.x,
-          y: landing.y,
-          impactRadius: cfg.impactRadius,
-        },
-        {
-          type: 'SPLASH_DETONATED',
-          x: landing.x,
-          y: landing.y,
-          radius: cfg.impactRadius,
-          unitType: dropType,
-        },
-      ];
-
-      let scrap = state.scrap;
-      let waveKilled = state.wave.enemiesKilledThisWave;
-      let waveScrap = state.wave.scrapEarnedThisWave;
-      let lifetimeKills = state.stats.lifetimeKills;
-      let lifetimeScrap = state.stats.lifetimeScrapEarned;
-      let totalDamageDealt = state.stats.totalDamageDealt;
-
-      const updatedEnemies = state.enemies.map((e) => ({ ...e }));
-      for (let i = 0; i < updatedEnemies.length; i++) {
-        const enemy = updatedEnemies[i]!;
-        if (enemy.hp <= 0) continue;
-        const dx = enemy.x - landing.x;
-        const dy = enemy.y - landing.y;
-        const rad = cfg.impactRadius + enemy.radius;
-        if (dx * dx + dy * dy <= rad * rad) {
-          const dmg = Math.max(1, Math.round(combat.impactDamage * (1 - enemy.armor * 0.5)));
-          enemy.hp -= dmg;
-          totalDamageDealt += dmg;
-          events.push({
-            type: 'ENEMY_HIT',
-            enemyId: enemy.id,
-            x: enemy.x,
-            y: enemy.y,
-            damage: dmg,
-            isCrit: true,
-            isSplash: true,
-          });
-          if (enemy.hp <= 0) {
-            scrap += enemy.scrapValue;
-            waveScrap += enemy.scrapValue;
-            waveKilled += 1;
-            lifetimeKills += 1;
-            lifetimeScrap += enemy.scrapValue;
-            events.push({
-              type: 'ENEMY_KILLED',
-              enemyId: enemy.id,
-              enemyType: enemy.type,
-              x: enemy.x,
-              y: enemy.y,
-              scrap: enemy.scrapValue,
-            });
-          }
-        }
-      }
-
-      const nextDrops = [...state.dropSlots] as GameState['dropSlots'];
-      nextDrops[idx] = {
-        ...slot,
-        currentCooldownMs: slot.cooldownMs,
-      };
-
+    case 'TOGGLE_AUTO_DEPLOY_DROPS':
       return {
         state: {
           ...state,
-          scrap,
-          nextEntityId,
-          dropSlots: nextDrops,
-          deployedUnits: [...state.deployedUnits, deployedUnit],
-          enemies: updatedEnemies.filter((e) => e.hp > 0),
-          wave: {
-            ...state.wave,
-            enemiesKilledThisWave: waveKilled,
-            scrapEarnedThisWave: waveScrap,
-          },
-          stats: {
-            ...state.stats,
-            lifetimeKills,
-            lifetimeScrapEarned: lifetimeScrap,
-            totalDamageDealt,
-            totalDropsDeployed: state.stats.totalDropsDeployed + 1,
-          },
+          autoDeployDrops: !state.autoDeployDrops,
         },
-        events,
+        events: [],
       };
-    }
 
     case 'HYDRATE_SAVE': {
       const { progress } = action.payload;
@@ -847,11 +770,20 @@ export function reduceWithEvents(
           1,
           Math.min(MAX_UPGRADE_LEVEL, saved.rangeLevel ?? saved.level ?? 1),
         );
-        const derived = computeTurretStats(defaultSlot.slotIndex, {
-          damageLevel: dmgLvl,
-          fireRateLevel: frLvl,
-          rangeLevel: rngLvl,
-        });
+        const savedEvolution =
+          saved.evolution &&
+          TURRET_EVOLUTIONS[defaultSlot.unitType].some((o) => o.id === saved.evolution)
+            ? saved.evolution
+            : null;
+        const derived = computeTurretStats(
+          defaultSlot.slotIndex,
+          {
+            damageLevel: dmgLvl,
+            fireRateLevel: frLvl,
+            rangeLevel: rngLvl,
+          },
+          savedEvolution,
+        );
 
         return {
           ...defaultSlot,
@@ -859,10 +791,22 @@ export function reduceWithEvents(
           damageLevel: dmgLvl,
           fireRateLevel: frLvl,
           rangeLevel: rngLvl,
+          evolution: savedEvolution,
           ...derived,
           targetingPriority: saved.targetingPriority ?? defaultSlot.targetingPriority,
         };
       }) as GameState['turretSlots'];
+
+      const hydratedDirectives = {
+        ...createEmptyDirectives(),
+        ...(progress.directives ?? {}),
+      };
+      const claimedCount = Math.max(0, Math.floor(progress.directivesClaimedCount ?? 0));
+      const highestWave = Math.max(0, Math.floor(progress.highestWave));
+      const pendingChoices =
+        getUnclaimedDirectiveCount(highestWave, claimedCount) > 0
+          ? getAvailableDirectiveChoices(hydratedDirectives, claimedCount)
+          : null;
 
       const hydratedDrops = base.dropSlots.map((defaultDrop) => {
         const saved = progress.dropSlots?.find(
@@ -881,7 +825,6 @@ export function reduceWithEvents(
       }) as GameState['dropSlots'];
 
       const currentWave = Math.max(1, Math.floor(progress.currentWave));
-      const highestWave = Math.max(0, Math.floor(progress.highestWave));
 
       return {
         state: {
@@ -904,6 +847,10 @@ export function reduceWithEvents(
           },
           turretSlots: hydratedSlots,
           dropSlots: hydratedDrops,
+          autoDeployDrops: Boolean(progress.settings.autoDeployDrops),
+          directives: hydratedDirectives,
+          directivesClaimedCount: claimedCount,
+          pendingDirectiveChoices: pendingChoices,
           wave: {
             ...base.wave,
             currentWave,

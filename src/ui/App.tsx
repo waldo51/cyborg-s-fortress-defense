@@ -1,11 +1,15 @@
 import { useState } from 'react';
-import { Award, Crosshair, Orbit, Play, RotateCcw, Wrench } from 'lucide-react';
+import { Award, Crosshair, Orbit, Play, RefreshCw, RotateCcw, Wrench } from 'lucide-react';
 import { soundFX } from '../audio/soundFX';
 import { DROP_UNIT_CONFIGS } from '../engine/config';
-import { formatCompactNumber } from '../engine/selectors';
+import {
+  formatCompactNumber,
+  getUnclaimedDirectiveCount,
+} from '../engine/selectors';
 import type { DropUnitType } from '../engine/types';
 import { AimSliderBar } from './components/AimSliderBar';
 import { DefeatModal } from './components/DefeatModal';
+import { DirectiveModal } from './components/DirectiveModal';
 import { HUD } from './components/HUD';
 import { SettingsModal } from './components/SettingsModal';
 import { UpgradeDrawer } from './components/UpgradeDrawer';
@@ -95,7 +99,20 @@ export function App() {
 
           {/* Live Orbital Drop Dock (appears during active wave once any drop is unlocked) */}
           {uiState.phase === 'playing' && unlockedDrops.length > 0 && (
-            <div className="pointer-events-none absolute inset-x-2 bottom-2 z-10 flex justify-center gap-1.5">
+            <div className="pointer-events-none absolute inset-x-2 bottom-2 z-10 flex items-stretch justify-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => dispatch({ type: 'TOGGLE_AUTO_DEPLOY_DROPS' })}
+                title="Auto-Deploy Orbital Drops on cooldown"
+                className={`pointer-events-auto flex flex-col items-center justify-center rounded-lg border px-2 py-1 font-mono text-[8.5px] font-extrabold uppercase backdrop-blur transition ${
+                  uiState.autoDeployDrops
+                    ? 'border-emerald-500 bg-emerald-950/85 text-emerald-300 shadow-lg'
+                    : 'border-slate-700/90 bg-slate-950/80 text-slate-400'
+                }`}
+              >
+                <RefreshCw className="mb-0.5 h-3 w-3" />
+                AUTO
+              </button>
               {unlockedDrops.map((slot) => {
                 const cfg =
                   DROP_UNIT_CONFIGS.find((c) => c.dropType === slot.dropType) ??
@@ -283,6 +300,24 @@ export function App() {
 
         {/* Zone 3: Thumb-Accessible Bottom Upgrade Console */}
         <UpgradeDrawer state={uiState} dispatch={dispatch} />
+
+        {/* Collective Directive Choice Modal (every 5 boss waves) */}
+        {uiState.pendingDirectiveChoices &&
+          uiState.pendingDirectiveChoices.length > 0 &&
+          uiState.phase !== 'playing' &&
+          !settingsOpen && (
+            <DirectiveModal
+              choices={uiState.pendingDirectiveChoices}
+              currentRanks={uiState.directives}
+              pendingCount={getUnclaimedDirectiveCount(
+                uiState.wave.highestWave,
+                uiState.directivesClaimedCount,
+              )}
+              onSelect={(directiveId) =>
+                dispatch({ type: 'CHOOSE_DIRECTIVE', payload: { directiveId } })
+              }
+            />
+          )}
 
         {/* Settings / Telemetry / Backup Modal */}
         {settingsOpen && (

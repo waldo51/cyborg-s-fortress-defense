@@ -13,15 +13,22 @@ import {
   TURRET_TURN_RATE_RAD_PER_SEC,
   WALL_Y,
 } from './config';
-import { computeWallDamageTaken } from './selectors';
+import { executeOrbitalDrop } from './drops';
+import {
+  computeWallDamageTaken,
+  getAvailableDirectiveChoices,
+  getUnclaimedDirectiveCount,
+} from './selectors';
 import type {
   DeployedUnitEntity,
   EnemyEntity,
   EnemyType,
   GameEvent,
   GameState,
+  HazardZoneEntity,
   ProjectileEntity,
   TurretPriority,
+  Vector2D,
 } from './types';
 
 function normalizeAngleDelta(deltaRad: number): number {
@@ -146,23 +153,81 @@ export function spawnEnemy(
     armor: bp.armor,
     attackIntervalMs: bp.attackIntervalMs,
     attackCooldownMs: bp.attackIntervalMs,
+    slowFactor: 0,
+    slowRemainingMs: 0,
+    burnDps: 0,
+    burnRemainingMs: 0,
+    armorShred: 0,
   };
 }
 
-function handleEnemyKill(state: GameState, enemy: EnemyEntity, events: GameEvent[]): void {
-  state.scrap += enemy.scrapValue;
-  state.wave.scrapEarnedThisWave += enemy.scrapValue;
+function handleEnemyKill(
+  state: GameState,
+  enemy: EnemyEntity,
+  events: GameEvent[],
+  allowVolatileChain = true,
+): void {
+  const salvageRank = state.directives.salvage_overclock ?? 0;
+  const scrapEarned = Math.max(
+    1,
+    Math.round(enemy.scrapValue * (1 + salvageRank * 0.18)),
+  );
+
+  state.scrap += scrapEarned;
+  state.wave.scrapEarnedThisWave += scrapEarned;
   state.wave.enemiesKilledThisWave += 1;
   state.stats.lifetimeKills += 1;
-  state.stats.lifetimeScrapEarned += enemy.scrapValue;
+  state.stats.lifetimeScrapEarned += scrapEarned;
   events.push({
     type: 'ENEMY_KILLED',
     enemyId: enemy.id,
     enemyType: enemy.type,
     x: enemy.x,
     y: enemy.y,
-    scrap: enemy.scrapValue,
+    scrap: scrapEarned,
   });
+
+  // Volatile Kills Directive: dead enemy detonates in plasma AoE
+  const volatileRank = state.directives.volatile_kills ?? 0;
+  if (allowVolatileChain && volatileRank > 0) {
+    const blastRadius = 42 + (volatileRank - 1) * 8;
+    const blastDmg = Math.max(
+      8,
+      Math.round(enemy.maxHp * (0.18 + (volatileRank - 1) * 0.06)),
+    );
+    events.push({
+      type: 'SPLASH_DETONATED',
+      x: enemy.x,
+      y: enemy.y,
+      radius: blastRadius,
+      unitType: 'volatile',
+    });
+
+    for (let i = 0; i < state.enemies.length; i++) {
+      const other = state.enemies[i];
+      if (!other || other.id === enemy.id || other.hp <= 0) continue;
+      const dx = other.x - enemy.x;
+      const dy = other.y - enemy.y;
+      const r = blastRadius + other.radius;
+      if (dx * dx + dy * dy <= r * r) {
+        const dmg = computeMitigatedDamage(blastDmg, other.armor, 0.25, other.armorShred);
+        other.hp -= dmg;
+        state.stats.totalDamageDealt += dmg;
+        events.push({
+          type: 'ENEMY_HIT',
+          enemyId: other.id,
+          x: other.x,
+          y: other.y,
+          damage: dmg,
+          isCrit: false,
+          isSplash: true,
+        });
+        if (other.hp <= 0) {
+          handleEnemyKill(state, other, events, false);
+        }
+      }
+    }
+  }
 }
 
 function handleDefeat(
@@ -194,9 +259,85 @@ function computeMitigatedDamage(
   rawDamage: number,
   targetArmor: number,
   armorPenetration = 0,
+  armorShred = 0,
 ): number {
-  const effectiveArmor = Math.max(0, targetArmor * (1 - armorPenetration));
+  const shreddedArmor = Math.max(0, targetArmor - armorShred);
+  const effectiveArmor = Math.max(0, shreddedArmor * (1 - armorPenetration));
   return Math.max(1, Math.round(rawDamage * (1 - effectiveArmor)));
+}
+
+function applyProjectileStatusEffects(
+  enemy: EnemyEntity,
+  p: ProjectileEntity,
+  globalCryoSlow: number,
+): void {
+  const slow = Math.max(p.applySlowFactor ?? 0, globalCryoSlow);
+  if (slow > 0) {
+    enemy.slowFactor = Math.max(enemy.slowFactor, slow);
+    enemy.slowRemainingMs = Math.max(enemy.slowRemainingMs, 2500);
+  }
+  if (p.applyBurnPctPerSec && p.applyBurnPctPerSec > 0) {
+    const burnDps = Math.max(4, enemy.maxHp * p.applyBurnPctPerSec);
+    enemy.burnDps = Math.max(enemy.burnDps, burnDps);
+    enemy.burnRemainingMs = Math.max(enemy.burnRemainingMs, 3500);
+  }
+  if (p.applyArmorShred && p.applyArmorShred > 0) {
+    enemy.armorShred = Math.min(0.35, Math.max(enemy.armorShred, p.applyArmorShred));
+  }
+}
+
+function triggerChainArcLightning(
+  state: GameState,
+  originEnemy: EnemyEntity,
+  baseDamage: number,
+  events: GameEvent[],
+): void {
+  const hitIds = new Set<string>([originEnemy.id]);
+  const arcPoints: Vector2D[] = [{ x: originEnemy.x, y: originEnemy.y }];
+  let currentX = originEnemy.x;
+  let currentY = originEnemy.y;
+  const arcDmgRaw = Math.max(2, Math.round(baseDamage * 0.65));
+
+  for (let jump = 0; jump < 3; jump++) {
+    let closest: EnemyEntity | null = null;
+    let bestDistSq = 135 * 135;
+    for (let i = 0; i < state.enemies.length; i++) {
+      const candidate = state.enemies[i];
+      if (!candidate || candidate.hp <= 0 || hitIds.has(candidate.id)) continue;
+      const dx = candidate.x - currentX;
+      const dy = candidate.y - currentY;
+      const dSq = dx * dx + dy * dy;
+      if (dSq <= bestDistSq) {
+        bestDistSq = dSq;
+        closest = candidate;
+      }
+    }
+    if (!closest) break;
+
+    hitIds.add(closest.id);
+    arcPoints.push({ x: closest.x, y: closest.y });
+    currentX = closest.x;
+    currentY = closest.y;
+
+    const dmg = computeMitigatedDamage(arcDmgRaw, closest.armor, 0.2, closest.armorShred);
+    closest.hp -= dmg;
+    state.stats.totalDamageDealt += dmg;
+    events.push({
+      type: 'ENEMY_HIT',
+      enemyId: closest.id,
+      x: closest.x,
+      y: closest.y,
+      damage: dmg,
+      isCrit: false,
+    });
+    if (closest.hp <= 0) {
+      handleEnemyKill(state, closest, events);
+    }
+  }
+
+  if (arcPoints.length >= 2) {
+    events.push({ type: 'ARC_STRUCK', points: arcPoints });
+  }
 }
 
 function findBlockingDeployedUnit(
@@ -246,9 +387,11 @@ export function stepSimulation(
       spawnQueue: [...initialState.wave.spawnQueue],
     },
     stats: { ...initialState.stats },
+    directives: { ...initialState.directives },
     turretSlots: clonedSlots,
     dropSlots: clonedDrops,
     deployedUnits: initialState.deployedUnits.map((u) => ({ ...u })),
+    hazardZones: initialState.hazardZones.map((z) => ({ ...z })),
     enemies: initialState.enemies.map((e) => ({ ...e })),
     projectiles: initialState.projectiles.map((p) => ({
       ...p,
@@ -258,6 +401,15 @@ export function stepSimulation(
 
   const events: GameEvent[] = [];
 
+  const cryoRank = state.directives.cryo ?? 0;
+  const globalCryoSlow = cryoRank > 0 ? Math.min(0.6, 0.25 + (cryoRank - 1) * 0.08) : 0;
+  const thermiteRank = state.directives.thermite ?? 0;
+  const thermiteBurnPct = thermiteRank > 0 ? 0.035 + (thermiteRank - 1) * 0.015 : 0;
+  const chainArcRank = state.directives.chain_arc ?? 0;
+  const chainArcInterval = chainArcRank > 0 ? Math.max(2, 7 - chainArcRank) : 0;
+  const ricochetRank = state.directives.ricochet ?? 0;
+  const salvageRank = state.directives.salvage_overclock ?? 0;
+
   // 1. Passive Fabricator Wall Regeneration & Orbital Drop Cooldowns
   if (state.wall.hpRegenPerSec > 0 && state.wall.hp < state.wall.maxHp) {
     state.wall.hp = Math.min(
@@ -265,10 +417,34 @@ export function stepSimulation(
       state.wall.hp + state.wall.hpRegenPerSec * dtSec,
     );
   }
+  const dropRechargeMult = 1 + salvageRank * 0.15;
   for (let d = 0; d < state.dropSlots.length; d++) {
     const drop = state.dropSlots[d];
     if (drop && drop.isUnlocked && drop.currentCooldownMs > 0) {
-      drop.currentCooldownMs = Math.max(0, drop.currentCooldownMs - dtMs);
+      drop.currentCooldownMs = Math.max(0, drop.currentCooldownMs - dtMs * dropRechargeMult);
+    }
+  }
+
+  // 1.5 Auto-Deploy Orbital Drops when enabled and enemies are in the combat zone
+  if (
+    state.autoDeployDrops &&
+    state.enemies.some((e) => e.hp > 0 && e.y > 40)
+  ) {
+    for (let d = 0; d < state.dropSlots.length; d++) {
+      const drop = state.dropSlots[d];
+      if (drop && drop.isUnlocked && drop.currentCooldownMs <= 0) {
+        const deployed = executeOrbitalDrop(state, drop.dropType);
+        if (deployed.events.length > 0) {
+          state.scrap = deployed.state.scrap;
+          state.nextEntityId = deployed.state.nextEntityId;
+          state.dropSlots = deployed.state.dropSlots;
+          state.deployedUnits = deployed.state.deployedUnits;
+          state.enemies = deployed.state.enemies;
+          state.wave = deployed.state.wave;
+          state.stats = deployed.state.stats;
+          events.push(...deployed.events);
+        }
+      }
     }
   }
 
@@ -287,12 +463,72 @@ export function stepSimulation(
     }
   }
 
-  // 3. Enemy Movement, Deployed-Unit Engagement & Wall Attacks
+  // 2.5 Napalm Hazard Zones (from Napalm Mortar evolution)
+  const liveZones: HazardZoneEntity[] = [];
+  for (let z = 0; z < state.hazardZones.length; z++) {
+    const zone = state.hazardZones[z]!;
+    zone.remainingMs -= dtMs;
+    if (zone.remainingMs <= 0) continue;
+
+    zone.tickAccumulatorMs += dtMs;
+    if (zone.tickAccumulatorMs >= 250) {
+      const pulses = Math.floor(zone.tickAccumulatorMs / 250);
+      zone.tickAccumulatorMs -= pulses * 250;
+      const pulseDmg = Math.max(1, Math.round(zone.dps * 0.25 * pulses));
+      for (let i = 0; i < state.enemies.length; i++) {
+        const enemy = state.enemies[i];
+        if (!enemy || enemy.hp <= 0) continue;
+        const dx = enemy.x - zone.x;
+        const dy = enemy.y - zone.y;
+        const r = zone.radius + enemy.radius;
+        if (dx * dx + dy * dy <= r * r) {
+          enemy.hp -= pulseDmg;
+          state.stats.totalDamageDealt += pulseDmg;
+          enemy.burnDps = Math.max(enemy.burnDps, zone.dps * 0.5);
+          enemy.burnRemainingMs = Math.max(enemy.burnRemainingMs, 1500);
+          events.push({
+            type: 'ENEMY_HIT',
+            enemyId: enemy.id,
+            x: enemy.x,
+            y: enemy.y,
+            damage: pulseDmg,
+            isCrit: false,
+            isSplash: true,
+          });
+          if (enemy.hp <= 0) {
+            handleEnemyKill(state, enemy, events);
+          }
+        }
+      }
+    }
+    liveZones.push(zone);
+  }
+  state.hazardZones = liveZones;
+
+  // 3. Enemy Status Effects, Movement, Deployed-Unit Engagement & Wall Attacks
   for (let i = 0; i < state.enemies.length; i++) {
     const enemy = state.enemies[i];
-    if (!enemy) continue;
+    if (!enemy || enemy.hp <= 0) continue;
 
-    // Check if blocked by a mid-field deployed Automaton unit
+    // Tick Cryo slow timer
+    if (enemy.slowRemainingMs > 0) {
+      enemy.slowRemainingMs = Math.max(0, enemy.slowRemainingMs - dtMs);
+      if (enemy.slowRemainingMs <= 0) enemy.slowFactor = 0;
+    }
+
+    // Tick Thermite / Napalm burn DoT
+    if (enemy.burnRemainingMs > 0 && enemy.burnDps > 0) {
+      enemy.burnRemainingMs = Math.max(0, enemy.burnRemainingMs - dtMs);
+      const burnTick = enemy.burnDps * dtSec;
+      enemy.hp -= burnTick;
+      state.stats.totalDamageDealt += Math.round(burnTick);
+      if (enemy.hp <= 0) {
+        handleEnemyKill(state, enemy, events);
+        continue;
+      }
+      if (enemy.burnRemainingMs <= 0) enemy.burnDps = 0;
+    }
+
     const blocker = findBlockingDeployedUnit(enemy, state.deployedUnits);
     if (blocker) {
       enemy.attackCooldownMs -= dtMs;
@@ -304,9 +540,10 @@ export function stepSimulation(
       continue;
     }
 
+    const effectiveSpeed = enemy.speed * (1 - Math.min(0.7, enemy.slowFactor));
     const targetY = WALL_Y - enemy.radius;
     if (enemy.y < targetY) {
-      enemy.y += enemy.speed * dtSec;
+      enemy.y += effectiveSpeed * dtSec;
       if (enemy.y > targetY) enemy.y = targetY;
     } else {
       enemy.attackCooldownMs -= dtMs;
@@ -327,18 +564,20 @@ export function stepSimulation(
     }
   }
 
-  // 4. Central Automaton Grunt Auto-Fire (supports up to 40 shots/sec at Lv 100!)
+  // 4. Central Automaton Grunt Auto-Fire
   if (state.mainTower.currentCooldownMs > 0) {
     state.mainTower.currentCooldownMs -= dtMs;
   }
   const wantsMainFire = state.aim.isAiming || state.aim.alwaysAutoFire;
   if (wantsMainFire && state.mainTower.currentCooldownMs <= 0) {
-    // Allow multiple shots in a single fast 2x tick when cooldownMs < dtMs, capped to 4 bursts/tick
     let burstsThisTick = 0;
     while (state.mainTower.currentCooldownMs <= 0 && burstsThisTick < 4) {
       state.mainTower.currentCooldownMs += state.mainTower.cooldownMs;
       burstsThisTick += 1;
+      state.mainShotCounter += 1;
 
+      const triggerArcThisShot =
+        chainArcInterval > 0 && state.mainShotCounter % chainArcInterval === 0;
       const shotCount = state.mainTower.projectileCount;
       const baseAngle = state.aim.aimAngleRad;
       const spreadAngle = MAIN_TOWER_CONFIG.multiShotSpreadRad;
@@ -363,7 +602,10 @@ export function stepSimulation(
           damage: finalDmg,
           isCritical: isCrit,
           pierceRemaining: state.mainTower.pierceCount,
+          bouncesRemaining: ricochetRank,
           hitEnemyIds: [],
+          applyBurnPctPerSec: isCrit && thermiteBurnPct > 0 ? thermiteBurnPct : undefined,
+          triggerChainArc: triggerArcThisShot && i === Math.floor(shotCount / 2),
           source: 'main_tower',
         });
         events.push({
@@ -380,7 +622,7 @@ export function stepSimulation(
     state.mainTower.currentCooldownMs = 0;
   }
 
-  // 5. Specialized Wall Automaton Units (6 Slots) Targeting & Firing
+  // 5. Specialized Wall Automaton Units (6 Slots + Branching Evolutions)
   const maxTurnStep = TURRET_TURN_RATE_RAD_PER_SEC * dtSec;
   for (let s = 0; s < state.turretSlots.length; s++) {
     const slot = state.turretSlots[s];
@@ -417,40 +659,71 @@ export function stepSimulation(
         while (slot.currentCooldownMs <= 0 && turretBursts < 3) {
           slot.currentCooldownMs += slot.cooldownMs;
           turretBursts += 1;
+          slot.shotsFiredCount += 1;
+
           const pSpeed = archetype.projectileSpeed;
-          const muzzleX = slot.x + Math.cos(slot.angleRad) * 14;
-          const muzzleY = slot.y + Math.sin(slot.angleRad) * 14;
+          const evo = slot.evolution;
+          const boltOffsets = evo === 'twin_salvo' ? [-5, 5] : [0];
+          const perpX = -Math.sin(slot.angleRad);
+          const perpY = Math.cos(slot.angleRad);
 
-          state.projectiles.push({
-            id: `p_${state.nextEntityId++}`,
-            x: muzzleX,
-            y: muzzleY,
-            prevX: slot.x,
-            prevY: slot.y,
-            vx: Math.cos(slot.angleRad) * pSpeed,
-            vy: Math.sin(slot.angleRad) * pSpeed,
-            radius: archetype.projectileRadius,
-            damage: slot.damage,
-            isCritical: false,
-            pierceRemaining: archetype.pierceCount,
-            hitEnemyIds: [],
-            splashRadius: slot.splashRadius > 0 ? slot.splashRadius : undefined,
-            armorPenetration:
-              archetype.armorPenetration > 0 ? archetype.armorPenetration : undefined,
-            source: 'turret',
-            sourceSlotIndex: slot.slotIndex,
-            sourceUnitType: slot.unitType,
-          });
+          const extraPierce =
+            evo === 'rail_piercer' ? 3 : evo === 'du_rounds' ? 2 : 0;
+          const armorPen =
+            evo === 'rail_piercer'
+              ? 0.9
+              : evo === 'du_rounds'
+                ? 0.75
+                : archetype.armorPenetration;
 
-          events.push({
-            type: 'PROJECTILE_FIRED',
-            x: muzzleX,
-            y: muzzleY,
-            angleRad: slot.angleRad,
-            isMainTower: false,
-            unitType: slot.unitType,
-          });
-          state.stats.totalShotsFired += 1;
+          for (let b = 0; b < boltOffsets.length; b++) {
+            const lat = boltOffsets[b]!;
+            const muzzleX = slot.x + Math.cos(slot.angleRad) * 14 + perpX * lat;
+            const muzzleY = slot.y + Math.sin(slot.angleRad) * 14 + perpY * lat;
+
+            state.projectiles.push({
+              id: `p_${state.nextEntityId++}`,
+              x: muzzleX,
+              y: muzzleY,
+              prevX: slot.x + perpX * lat,
+              prevY: slot.y + perpY * lat,
+              vx: Math.cos(slot.angleRad) * pSpeed,
+              vy: Math.sin(slot.angleRad) * pSpeed,
+              radius: archetype.projectileRadius,
+              damage: slot.damage,
+              isCritical: false,
+              pierceRemaining: archetype.pierceCount + extraPierce,
+              bouncesRemaining: evo === 'ricochet_carbine' ? 1 : 0,
+              hitEnemyIds: [],
+              splashRadius: slot.splashRadius > 0 ? slot.splashRadius : undefined,
+              armorPenetration: armorPen > 0 ? armorPen : undefined,
+              applySlowFactor:
+                evo === 'cryo_suppressor'
+                  ? 0.35
+                  : evo === 'suppressing_shock'
+                    ? 0.3
+                    : undefined,
+              applyArmorShred: evo === 'suppressing_shock' ? 0.15 : undefined,
+              applyBurnPctPerSec: evo === 'inferno_wave' ? 0.06 : undefined,
+              spawnClusterCount: evo === 'cluster_bomblets' ? 3 : undefined,
+              spawnNapalmZone: evo === 'napalm_mortar' ? true : undefined,
+              triggerChainArc:
+                evo === 'arc_vulcan' && slot.shotsFiredCount % 4 === 0 ? true : undefined,
+              source: 'turret',
+              sourceSlotIndex: slot.slotIndex,
+              sourceUnitType: slot.unitType,
+            });
+
+            events.push({
+              type: 'PROJECTILE_FIRED',
+              x: muzzleX,
+              y: muzzleY,
+              angleRad: slot.angleRad,
+              isMainTower: false,
+              unitType: slot.unitType,
+            });
+            state.stats.totalShotsFired += 1;
+          }
         }
       }
     } else if (slot.currentCooldownMs < 0) {
@@ -458,7 +731,7 @@ export function stepSimulation(
     }
   }
 
-  // 6. Deployed Mid-Field Orbital Drop Units (Juggernaut, Tank, Factory Strider, Drones)
+  // 6. Deployed Mid-Field Orbital Drop Units
   const newlyFabricated: DeployedUnitEntity[] = [];
   const activeDronesCount = state.deployedUnits.filter(
     (u) => u.unitType === 'strider_drone' && u.hp > 0,
@@ -482,7 +755,6 @@ export function stepSimulation(
       unit.currentCooldownMs -= dtMs;
     }
 
-    // Factory Strider periodically fabricates autonomous Strider Drones
     if (unit.unitType === 'factory_strider') {
       unit.spawnTimerMs -= dtMs;
       if (unit.spawnTimerMs <= 0 && activeDronesCount + dronesSpawnedThisTick < 4) {
@@ -516,7 +788,6 @@ export function stepSimulation(
       }
     }
 
-    // Acquire closest enemy within range (prefers nearest enemy to the unit)
     let target: EnemyEntity | null = null;
     let bestDistSq = unit.range * unit.range;
     for (let eIdx = 0; eIdx < state.enemies.length; eIdx++) {
@@ -553,6 +824,7 @@ export function stepSimulation(
           damage: unit.damage,
           isCritical: false,
           pierceRemaining: unit.unitType === 'annihilator_tank' ? 1 : 0,
+          bouncesRemaining: 0,
           hitEnemyIds: [],
           splashRadius: unit.splashRadius > 0 ? unit.splashRadius : undefined,
           armorPenetration:
@@ -580,8 +852,10 @@ export function stepSimulation(
     ...newlyFabricated,
   ];
 
-  // 7. Projectile Flight, Swept Segment-Circle Direct Hit & AoE Splash Resolution
+  // 7. Projectile Flight, Swept Hit, Ricochet, Cluster Bomblets, Napalm & Chain Arc
   const liveProjectiles: ProjectileEntity[] = [];
+  const spawnedSubProjectiles: ProjectileEntity[] = [];
+
   for (let pIdx = 0; pIdx < state.projectiles.length; pIdx++) {
     const p = state.projectiles[pIdx];
     if (!p) continue;
@@ -634,9 +908,11 @@ export function stepSimulation(
                 p.damage,
                 splashTarget.armor,
                 p.armorPenetration,
+                splashTarget.armorShred,
               );
               splashTarget.hp -= splashDmg;
               state.stats.totalDamageDealt += splashDmg;
+              applyProjectileStatusEffects(splashTarget, p, globalCryoSlow);
               events.push({
                 type: 'ENEMY_HIT',
                 enemyId: splashTarget.id,
@@ -651,6 +927,51 @@ export function stepSimulation(
               }
             }
           }
+
+          // Napalm Mortar evolution spawns burning ground pool
+          if (p.spawnNapalmZone) {
+            if (state.hazardZones.length >= 6) {
+              state.hazardZones.shift();
+            }
+            state.hazardZones.push({
+              id: `z_${state.nextEntityId++}`,
+              x: enemy.x,
+              y: Math.min(WALL_Y - 12, enemy.y),
+              radius: Math.max(34, Math.round(p.splashRadius * 0.85)),
+              dps: Math.max(8, Math.round(p.damage * 0.55)),
+              remainingMs: 4500,
+              maxDurationMs: 4500,
+              tickAccumulatorMs: 0,
+            });
+          }
+
+          // Cluster Bomblets evolution splits into 3 mini grenades
+          if (p.spawnClusterCount && p.spawnClusterCount > 0) {
+            const bombletDmg = Math.max(4, Math.round(p.damage * 0.45));
+            for (let c = 0; c < p.spawnClusterCount; c++) {
+              const angle = (c / p.spawnClusterCount) * Math.PI * 2 + 0.5;
+              const speed = 150;
+              spawnedSubProjectiles.push({
+                id: `p_${state.nextEntityId++}`,
+                x: enemy.x + Math.cos(angle) * 14,
+                y: enemy.y + Math.sin(angle) * 14,
+                prevX: enemy.x,
+                prevY: enemy.y,
+                vx: Math.cos(angle) * speed,
+                vy: Math.sin(angle) * speed,
+                radius: 3.5,
+                damage: bombletDmg,
+                isCritical: false,
+                pierceRemaining: 0,
+                bouncesRemaining: 0,
+                hitEnemyIds: [enemy.id],
+                splashRadius: 28,
+                source: 'turret',
+                sourceUnitType: 'grenadier',
+              });
+            }
+          }
+
           projectileConsumed = true;
           break;
         } else {
@@ -658,10 +979,12 @@ export function stepSimulation(
             p.damage,
             enemy.armor,
             p.armorPenetration,
+            enemy.armorShred,
           );
           enemy.hp -= mitigatedDmg;
           state.stats.totalDamageDealt += mitigatedDmg;
           p.hitEnemyIds.push(enemy.id);
+          applyProjectileStatusEffects(enemy, p, globalCryoSlow);
           events.push({
             type: 'ENEMY_HIT',
             enemyId: enemy.id,
@@ -670,12 +993,51 @@ export function stepSimulation(
             damage: mitigatedDmg,
             isCrit: p.isCritical,
           });
+
+          if (p.triggerChainArc) {
+            triggerChainArcLightning(state, enemy, p.damage, events);
+          }
+
           if (enemy.hp <= 0) {
             handleEnemyKill(state, enemy, events);
           }
 
           if (p.pierceRemaining > 0) {
             p.pierceRemaining -= 1;
+          } else if (p.bouncesRemaining > 0) {
+            // Ricochet to nearest living unhit enemy within 165px
+            let nextTarget: EnemyEntity | null = null;
+            let bestBounceDistSq = 165 * 165;
+            for (let bIdx = 0; bIdx < state.enemies.length; bIdx++) {
+              const cand = state.enemies[bIdx];
+              if (!cand || cand.hp <= 0 || p.hitEnemyIds.includes(cand.id)) continue;
+              const bdx = cand.x - enemy.x;
+              const bdy = cand.y - enemy.y;
+              const bdSq = bdx * bdx + bdy * bdy;
+              if (bdSq <= bestBounceDistSq) {
+                bestBounceDistSq = bdSq;
+                nextTarget = cand;
+              }
+            }
+            if (nextTarget) {
+              const speed = Math.hypot(p.vx, p.vy);
+              const bounceAngle = Math.atan2(
+                nextTarget.y - enemy.y,
+                nextTarget.x - enemy.x,
+              );
+              p.x = enemy.x;
+              p.y = enemy.y;
+              p.prevX = enemy.x;
+              p.prevY = enemy.y;
+              p.vx = Math.cos(bounceAngle) * speed;
+              p.vy = Math.sin(bounceAngle) * speed;
+              p.damage = Math.max(1, Math.round(p.damage * 0.7));
+              p.bouncesRemaining -= 1;
+              break;
+            } else {
+              projectileConsumed = true;
+              break;
+            }
           } else {
             projectileConsumed = true;
             break;
@@ -689,10 +1051,10 @@ export function stepSimulation(
     }
   }
 
-  state.projectiles = liveProjectiles;
+  state.projectiles = [...liveProjectiles, ...spawnedSubProjectiles];
   state.enemies = state.enemies.filter((e) => e.hp > 0);
 
-  // 8. Wave Victory / Stage Completion Check
+  // 8. Wave Victory / Stage Completion & Boss Milestone Directive Check
   if (
     state.wave.spawnQueue.length === 0 &&
     state.enemies.length === 0 &&
@@ -707,6 +1069,17 @@ export function stepSimulation(
     state.phase = 'wave_clear';
     state.aim = { ...state.aim, isAiming: false };
     state.wave.highestWave = Math.max(state.wave.highestWave, state.wave.currentWave);
+
+    if (
+      state.pendingDirectiveChoices === null &&
+      getUnclaimedDirectiveCount(state.wave.highestWave, state.directivesClaimedCount) > 0
+    ) {
+      state.pendingDirectiveChoices = getAvailableDirectiveChoices(
+        state.directives,
+        state.directivesClaimedCount,
+      );
+    }
+
     events.push({
       type: 'WAVE_CLEARED',
       wave: state.wave.currentWave,

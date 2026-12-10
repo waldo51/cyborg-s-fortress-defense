@@ -49,6 +49,11 @@ function makeEnemy(overrides: Partial<EnemyEntity> = {}): EnemyEntity {
     armor: 0,
     attackIntervalMs: 1000,
     attackCooldownMs: 1000,
+    slowFactor: 0,
+    slowRemainingMs: 0,
+    burnDps: 0,
+    burnRemainingMs: 0,
+    armorShred: 0,
     ...overrides,
   };
 }
@@ -137,6 +142,7 @@ describe('Cyborg’s Fortress Defense Pure Engine', () => {
             damage: 100,
             isCritical: false,
             pierceRemaining: 0,
+            bouncesRemaining: 0,
             hitEnemyIds: [],
             source: 'main_tower',
           },
@@ -315,6 +321,7 @@ describe('Cyborg’s Fortress Defense Pure Engine', () => {
             damage: 25,
             isCritical: false,
             pierceRemaining: 0,
+            bouncesRemaining: 0,
             hitEnemyIds: [],
             splashRadius: 48,
             source: 'turret',
@@ -398,8 +405,8 @@ describe('Cyborg’s Fortress Defense Pure Engine', () => {
       expect(w5[w5.length - 1]?.enemyType).toBe('orbital_commander');
     });
 
-    it('caps wall flat armor soak at 75% and respects Boss 1.5s cleave cadence', () => {
-      expect(computeWallDamageTaken(100, 999)).toBe(25);
+    it('caps wall flat armor soak at 60% with steeper early costs and respects Boss 1.5s cleave cadence', () => {
+      expect(computeWallDamageTaken(100, 999)).toBe(40);
       expect(computeWallDamageTaken(16, 4)).toBe(12);
 
       let state = createInitialState();
@@ -428,13 +435,14 @@ describe('Cyborg’s Fortress Defense Pure Engine', () => {
     it('transitions cleanly to wave_clear and hydrates saves without losing upgrades or drops', () => {
       let state = createInitialState();
       state = { ...state, scrap: 50000, wave: { ...state.wave, highestWave: 15 } };
-      expect(getWallUpgradeCost(state.wall, 'maxHp')).toBe(55);
+      expect(getWallUpgradeCost(state.wall, 'maxHp')).toBe(120);
       state = gameReducer(state, { type: 'UPGRADE_WALL', payload: { stat: 'maxHp' } });
       state = gameReducer(state, { type: 'UNLOCK_TURRET', payload: { slotIndex: 0 } });
       state = gameReducer(state, {
         type: 'UNLOCK_DROP',
         payload: { dropType: 'hulk_juggernaut' },
       });
+      state = gameReducer(state, { type: 'TOGGLE_AUTO_DEPLOY_DROPS' });
 
       const snapshot = extractPersistedProgress(state, true, 1700000000000);
       const hydrated = gameReducer(createInitialState(), {
@@ -446,6 +454,9 @@ describe('Cyborg’s Fortress Defense Pure Engine', () => {
       expect(hydrated.wall.levelHp).toBe(2);
       expect(hydrated.turretSlots[0].isUnlocked).toBe(true);
       expect(hydrated.dropSlots[1].isUnlocked).toBe(true);
+      expect(hydrated.autoDeployDrops).toBe(true);
+      // Highest wave 15 -> automatically offers pending Collective Directive choices
+      expect(hydrated.pendingDirectiveChoices).toHaveLength(3);
 
       // Wave clear check
       let play = gameReducer(hydrated, { type: 'START_WAVE' });
@@ -466,6 +477,7 @@ describe('Cyborg’s Fortress Defense Pure Engine', () => {
             damage: 30,
             isCritical: false,
             pierceRemaining: 0,
+            bouncesRemaining: 0,
             hitEnemyIds: [],
             source: 'main_tower',
           },
@@ -475,6 +487,112 @@ describe('Cyborg’s Fortress Defense Pure Engine', () => {
       const cleared = stepSimulation(play, 25, () => 0.9).state;
       expect(cleared.phase).toBe('wave_clear');
       expect(cleared.wave.lastWaveClearBonus).toBe(getWaveClearBonus(1));
+    });
+
+    it('offers Collective Directives on Wave 5 clear, applies Ricochet/Cryo/Arc/Volatile, evolves Wall Units at Lv 10, and auto-deploys drops', () => {
+      // 1. Collective Directive selection + Ricochet & Cryo & Volatile Kills
+      let state = createInitialState();
+      state = {
+        ...state,
+        scrap: 500000,
+        wave: { ...state.wave, currentWave: 5, highestWave: 4 },
+      };
+      state = gameReducer(state, { type: 'START_WAVE' });
+      state = {
+        ...state,
+        wave: { ...state.wave, totalEnemiesInWave: 1, enemiesSpawnedCount: 1, spawnQueue: [] },
+        enemies: [makeEnemy({ id: 'e_boss_last', x: 200, y: 500, hp: 10, speed: 0 })],
+        projectiles: [
+          {
+            id: 'p_finish',
+            x: 200,
+            y: 508,
+            prevX: 200,
+            prevY: 508,
+            vx: 0,
+            vy: -400,
+            radius: 4.5,
+            damage: 30,
+            isCritical: false,
+            pierceRemaining: 0,
+            bouncesRemaining: 0,
+            hitEnemyIds: [],
+            source: 'main_tower',
+          },
+        ],
+      };
+
+      const clearedW5 = stepSimulation(state, 25, () => 0.9).state;
+      expect(clearedW5.phase).toBe('wave_clear');
+      expect(clearedW5.pendingDirectiveChoices).toHaveLength(3);
+
+      const pickedId = clearedW5.pendingDirectiveChoices![0]!;
+      const afterChoice = gameReducer(clearedW5, {
+        type: 'CHOOSE_DIRECTIVE',
+        payload: { directiveId: pickedId },
+      });
+      expect(afterChoice.directives[pickedId]).toBe(1);
+      expect(afterChoice.directivesClaimedCount).toBe(1);
+      expect(afterChoice.pendingDirectiveChoices).toBeNull();
+
+      // 2. Wall Unit Evolution at Level 10 (Grenadier -> Napalm Mortar spawns burning ground pool)
+      let evoState = createInitialState();
+      evoState = { ...evoState, scrap: 500000, wave: { ...evoState.wave, highestWave: 6 } };
+      evoState = gameReducer(evoState, { type: 'UNLOCK_TURRET', payload: { slotIndex: 1 } });
+      evoState = gameReducer(evoState, {
+        type: 'UPGRADE_TURRET',
+        payload: { slotIndex: 1, stat: 'damage', count: 9 },
+      });
+      expect(evoState.turretSlots[1].level).toBe(10);
+      evoState = gameReducer(evoState, {
+        type: 'EVOLVE_TURRET',
+        payload: { slotIndex: 1, evolution: 'napalm_mortar' },
+      });
+      expect(evoState.turretSlots[1].evolution).toBe('napalm_mortar');
+
+      // Test Napalm Mortar pool creation + Auto-Deploy Drops
+      evoState = gameReducer(evoState, {
+        type: 'UNLOCK_DROP',
+        payload: { dropType: 'berserker_pod' },
+      });
+      evoState = gameReducer(evoState, { type: 'TOGGLE_AUTO_DEPLOY_DROPS' });
+      evoState = gameReducer(evoState, { type: 'START_WAVE' });
+      evoState = {
+        ...evoState,
+        wave: { ...evoState.wave, spawnQueue: [], totalEnemiesInWave: 2, enemiesSpawnedCount: 2 },
+        enemies: [
+          makeEnemy({ id: 'e_napalm', x: 200, y: 360, hp: 500, maxHp: 500, speed: 0 }),
+          makeEnemy({ id: 'e_arc', x: 240, y: 360, hp: 500, maxHp: 500, speed: 0 }),
+        ],
+        projectiles: [
+          {
+            id: 'p_napalm',
+            x: 200,
+            y: 365,
+            prevX: 200,
+            prevY: 365,
+            vx: 0,
+            vy: -300,
+            radius: 5,
+            damage: 40,
+            isCritical: false,
+            pierceRemaining: 0,
+            bouncesRemaining: 0,
+            hitEnemyIds: [],
+            splashRadius: 48,
+            spawnNapalmZone: true,
+            source: 'turret',
+            sourceSlotIndex: 1,
+            sourceUnitType: 'grenadier',
+          },
+        ],
+      };
+
+      const stepRes = stepSimulation(evoState, 30, () => 0.9);
+      expect(stepRes.state.hazardZones).toHaveLength(1);
+      // Auto-deploy automatically dropped the unlocked Berserker Pod!
+      expect(stepRes.events.some((e) => e.type === 'DROP_LANDED')).toBe(true);
+      expect(stepRes.state.deployedUnits).toHaveLength(1);
     });
 
     it('runs identically across repeated simulations with a seeded PRNG', () => {

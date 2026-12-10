@@ -11,6 +11,7 @@ import type {
   EnemyEntity,
   GameEvent,
   GameState,
+  HazardZoneEntity,
   ProjectileEntity,
   TurretSlotState,
 } from '../engine/types';
@@ -89,6 +90,14 @@ export class CanvasRenderer {
 
     // 4. Aim ballistic reticle line from bunker muzzle (covers full wall face!)
     this.drawAimReticle(ctx, state);
+
+    // 4.5 Burning Napalm Hazard Zones on the battlefield
+    for (let i = 0; i < state.hazardZones.length; i++) {
+      const zone = state.hazardZones[i];
+      if (zone) {
+        this.drawHazardZone(ctx, zone);
+      }
+    }
 
     // 5. Deployed mid-field Orbital Drop units
     for (let i = 0; i < state.deployedUnits.length; i++) {
@@ -684,6 +693,37 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
+  private drawHazardZone(ctx: CanvasRenderingContext2D, zone: HazardZoneEntity): void {
+    const lifeRatio = Math.max(0, Math.min(1, zone.remainingMs / zone.maxDurationMs));
+    const pulse = 0.85 + Math.sin(this.animTimeSec * 10 + zone.x) * 0.15;
+
+    ctx.save();
+    ctx.globalAlpha = Math.min(0.65, lifeRatio * 0.9);
+    const grad = ctx.createRadialGradient(
+      zone.x,
+      zone.y,
+      4,
+      zone.x,
+      zone.y,
+      zone.radius * pulse,
+    );
+    grad.addColorStop(0, 'rgba(250, 204, 21, 0.7)');
+    grad.addColorStop(0.55, 'rgba(249, 115, 22, 0.45)');
+    grad.addColorStop(1, 'rgba(239, 68, 68, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(zone.x, zone.y, zone.radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(251, 146, 60, 0.55)';
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.arc(zone.x, zone.y, zone.radius * 0.92, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   private drawEnemy(ctx: CanvasRenderingContext2D, enemy: EnemyEntity): void {
     ctx.save();
     ctx.translate(enemy.x, enemy.y);
@@ -775,6 +815,23 @@ export class CanvasRenderer {
     }
 
     const hpRatio = Math.max(0, Math.min(1, enemy.hp / enemy.maxHp));
+    // Status effect rings (Cryo Chill & Thermite Burn)
+    if (enemy.slowRemainingMs > 0) {
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, enemy.radius + 3, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    if (enemy.burnRemainingMs > 0) {
+      ctx.strokeStyle = 'rgba(251, 146, 60, 0.9)';
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.arc(0, 0, enemy.radius + 5.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
     if (hpRatio < 1 || enemy.type === 'orbital_commander') {
       const barW = enemy.type === 'orbital_commander' ? 56 : Math.max(20, enemy.radius * 1.9);
       const barH = enemy.type === 'orbital_commander' ? 5 : 3.5;
