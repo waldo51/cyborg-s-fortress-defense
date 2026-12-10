@@ -209,7 +209,7 @@ export function UpgradeDrawer({ state, dispatch }: UpgradeDrawerProps) {
   return (
     <section
       aria-label="Fabricator Upgrade Console"
-      className="relative z-20 flex h-[29dvh] min-h-[200px] max-h-[264px] shrink-0 flex-col border-t border-slate-700/80 bg-slate-950/95"
+      className="relative z-20 flex h-[26dvh] min-h-[176px] max-h-[240px] shrink-0 flex-col border-t border-slate-700/80 bg-slate-950/95"
     >
       {/* Segmented 4-Tab Strip + Bulk Buy & Auto-Fire Controls */}
       <div className="flex shrink-0 items-center justify-between gap-1 border-b border-slate-800 px-2 py-1.5">

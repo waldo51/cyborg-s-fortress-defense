@@ -4,6 +4,7 @@ import { soundFX } from '../audio/soundFX';
 import { DROP_UNIT_CONFIGS } from '../engine/config';
 import { formatCompactNumber } from '../engine/selectors';
 import type { DropUnitType } from '../engine/types';
+import { AimSliderBar } from './components/AimSliderBar';
 import { DefeatModal } from './components/DefeatModal';
 import { HUD } from './components/HUD';
 import { SettingsModal } from './components/SettingsModal';
@@ -145,14 +146,14 @@ export function App() {
             </div>
           )}
 
-          {/* Subtle Touch-to-Aim prompt on Wave 1 before first shot */}
+          {/* Subtle Aim Bar prompt on Wave 1 before first shot */}
           {uiState.phase === 'playing' &&
             uiState.wave.currentWave === 1 &&
             uiState.stats.totalShotsFired === 0 && (
               <div className="pointer-events-none absolute inset-x-4 bottom-3 z-10 flex justify-center">
                 <div className="flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-950/80 px-3 py-1 font-mono text-[10px] text-slate-300 backdrop-blur">
                   <Crosshair className="h-3 w-3 text-red-400" />
-                  Hold &amp; drag anywhere on playfield to aim blaster
+                  Slide the aim bar below to aim &amp; fire
                 </div>
               </div>
             )}
@@ -270,6 +271,15 @@ export function App() {
             </div>
           )}
         </main>
+
+        {/* Dedicated Thumb Aim Slider directly below the wall */}
+        <AimSliderBar
+          aimAngleRad={uiState.aim.aimAngleRad}
+          isAiming={uiState.aim.isAiming}
+          alwaysAutoFire={uiState.aim.alwaysAutoFire}
+          isPlaying={uiState.phase === 'playing'}
+          dispatch={dispatch}
+        />
 
         {/* Zone 3: Thumb-Accessible Bottom Upgrade Console */}
         <UpgradeDrawer state={uiState} dispatch={dispatch} />
