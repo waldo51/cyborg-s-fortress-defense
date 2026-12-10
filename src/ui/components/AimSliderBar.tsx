@@ -100,7 +100,7 @@ export function AimSliderBar({
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUpOrCancel}
         onPointerCancel={onPointerUpOrCancel}
-        className={`relative flex h-11 w-full touch-none items-center rounded-lg border transition-colors ${
+        className={`relative mx-auto flex h-11 w-[90%] touch-none items-center rounded-lg border transition-colors ${
           isAiming
             ? 'border-red-500/80 bg-slate-900 shadow-inner shadow-red-950/60'
             : 'border-slate-700/80 bg-slate-900/90'
@@ -133,16 +133,11 @@ export function AimSliderBar({
           />
         </div>
 
-        {/* Subtle helper label when idle */}
-        {!isAiming && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-between px-3 font-mono text-[9px] font-bold uppercase tracking-wider text-slate-500">
-            <span>◀ LEFT</span>
-            <span className="rounded bg-slate-950/85 px-1.5 py-0.5 text-[8.5px] text-slate-400">
-              {alwaysAutoFire ? 'SLIDE TO AIM' : 'HOLD & SLIDE TO FIRE'}
-            </span>
-            <span>RIGHT ▶</span>
-          </div>
-        )}
+        {/* Subtle edge direction chevrons (never occluded by centered knob) */}
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-between px-2.5 font-mono text-[9px] font-bold uppercase tracking-wider text-slate-500">
+          <span>◀</span>
+          <span>▶</span>
+        </div>
 
         {/* Tactile thumb grip knob */}
         <div

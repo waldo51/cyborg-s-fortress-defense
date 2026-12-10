@@ -210,6 +210,7 @@ export function UpgradeDrawer({ state, dispatch }: UpgradeDrawerProps) {
     <section
       aria-label="Fabricator Upgrade Console"
       className="relative z-20 flex h-[26dvh] min-h-[176px] max-h-[240px] shrink-0 flex-col border-t border-slate-700/80 bg-slate-950/95"
+      style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
     >
       {/* Segmented 4-Tab Strip + Bulk Buy & Auto-Fire Controls */}
       <div className="flex shrink-0 items-center justify-between gap-1 border-b border-slate-800 px-2 py-1.5">
@@ -267,10 +268,13 @@ export function UpgradeDrawer({ state, dispatch }: UpgradeDrawerProps) {
         <button
           type="button"
           onClick={cycleBulk}
-          className="flex shrink-0 items-center rounded-md border border-slate-700 bg-slate-900 px-1.5 py-1.5 font-mono text-[10px] font-extrabold text-amber-300 hover:border-amber-400/60"
-          title="Upgrade purchase quantity (1x / 5x / 10x)"
+          className="flex shrink-0 flex-col items-center justify-center rounded-md border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono leading-tight hover:border-amber-400/60"
+          title="Upgrade purchase quantity per tap (1x / 5x / 10x)"
         >
-          +{bulkCount}
+          <span className="text-[7px] font-bold uppercase tracking-wider text-slate-400">
+            BUY
+          </span>
+          <span className="text-[10px] font-extrabold text-amber-300">×{bulkCount}</span>
         </button>
 
         <button

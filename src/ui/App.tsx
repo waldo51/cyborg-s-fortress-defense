@@ -67,7 +67,7 @@ export function App() {
   const unlockedDrops = uiState.dropSlots.filter((d) => d.isUnlocked);
 
   return (
-    <div className="flex h-[100dvh] w-full select-none items-center justify-center overflow-hidden bg-[#060B16]">
+    <div className="fixed inset-0 flex w-full select-none items-center justify-center overflow-hidden bg-[#060B16]">
       <div className="relative flex h-full w-full max-w-[460px] flex-col overflow-hidden bg-[#0F172A] shadow-2xl shadow-black/80 sm:border-x sm:border-slate-800/90">
         {/* Zone 1: Top HUD Bar (56px) */}
         <HUD
