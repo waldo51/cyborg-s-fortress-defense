@@ -1,0 +1,230 @@
+import { useState } from 'react';
+import { Award, Crosshair, Play, RotateCcw, Wrench } from 'lucide-react';
+import { soundFX } from '../audio/soundFX';
+import { DefeatModal } from './components/DefeatModal';
+import { HUD } from './components/HUD';
+import { SettingsModal } from './components/SettingsModal';
+import { UpgradeDrawer } from './components/UpgradeDrawer';
+import { useGameLoop } from './hooks/useGameLoop';
+import { usePointerAim } from './hooks/usePointerAim';
+
+export function App() {
+  const {
+    canvasRef,
+    transformRef,
+    uiState,
+    dispatch,
+    soundMuted,
+    toggleMute,
+    storageFallback,
+    waveBanner,
+    exportSave,
+    importSave,
+    resetSave,
+  } = useGameLoop();
+
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const pointerHandlers = usePointerAim({
+    canvasRef,
+    transformRef,
+    dispatch,
+    enabled: uiState.phase === 'playing',
+  });
+
+  const handleOpenSettings = () => {
+    soundFX.unlock();
+    if (uiState.phase === 'playing') {
+      dispatch({ type: 'SET_PAUSED', payload: { paused: true } });
+    }
+    setSettingsOpen(true);
+  };
+
+  const handleDeployWave = () => {
+    soundFX.unlock();
+    dispatch({ type: 'START_WAVE' });
+  };
+
+  const handleAdvanceWave = () => {
+    soundFX.unlock();
+    dispatch({ type: 'ADVANCE_WAVE' });
+  };
+
+  const handleRetryWave = () => {
+    soundFX.unlock();
+    dispatch({ type: 'RETRY_WAVE' });
+  };
+
+  return (
+    <div className="flex h-[100dvh] w-full select-none items-center justify-center overflow-hidden bg-[#060B16]">
+      <div className="relative flex h-full w-full max-w-[460px] flex-col overflow-hidden bg-[#0F172A] shadow-2xl shadow-black/80 sm:border-x sm:border-slate-800/90">
+        {/* Zone 1: Top HUD Bar (56px) */}
+        <HUD
+          state={uiState}
+          dispatch={dispatch}
+          onOpenSettings={handleOpenSettings}
+        />
+
+        {/* Zone 2: Playfield Canvas (~65-70% viewport, touch-action: none) */}
+        <main className="relative flex-1 overflow-hidden bg-[#090F1E]">
+          <canvas
+            ref={canvasRef}
+            className="block h-full w-full touch-none"
+            {...pointerHandlers}
+          />
+
+          {/* Non-blocking Wave Inbound Banner */}
+          {waveBanner && uiState.phase === 'playing' && (
+            <div className="pointer-events-none absolute inset-x-3 top-2.5 z-10 flex justify-center">
+              <div className="rounded-md border border-red-500/60 bg-slate-950/90 px-3 py-1.5 text-center font-mono text-[10px] font-extrabold uppercase tracking-wider text-red-300 shadow-lg backdrop-blur">
+                {waveBanner}
+              </div>
+            </div>
+          )}
+
+          {/* Subtle Touch-to-Aim prompt on Wave 1 before first shot */}
+          {uiState.phase === 'playing' &&
+            uiState.wave.currentWave === 1 &&
+            uiState.stats.totalShotsFired === 0 && (
+              <div className="pointer-events-none absolute inset-x-4 bottom-3 z-10 flex justify-center">
+                <div className="flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-950/80 px-3 py-1 font-mono text-[10px] text-slate-300 backdrop-blur">
+                  <Crosshair className="h-3 w-3 text-red-400" />
+                  Hold &amp; drag anywhere on playfield to aim blaster
+                </div>
+              </div>
+            )}
+
+          {/* Phase Overlays (leave UpgradeDrawer accessible below) */}
+          {uiState.phase === 'idle' && (
+            <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center p-4">
+              <div className="pointer-events-auto w-full max-w-[320px] rounded-xl border border-red-500/50 bg-slate-950/90 p-5 text-center shadow-2xl backdrop-blur">
+                <div className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-red-400">
+                  AUTOMATON COLLECTIVE OUTPOST
+                </div>
+                <h1 className="mt-1 font-mono text-lg font-extrabold uppercase tracking-wide text-slate-100">
+                  Cyborg’s Fortress Defense
+                </h1>
+                <p className="mt-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+                  DEFEND THE FABRICATOR WALL
+                </p>
+
+                <button
+                  type="button"
+                  onClick={handleDeployWave}
+                  className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-red-600 px-4 py-3 font-mono text-xs font-extrabold uppercase tracking-wider text-white shadow-lg shadow-red-900/50 transition hover:bg-red-500 active:scale-[0.98]"
+                >
+                  <Play className="h-4 w-4 fill-current" />
+                  DEPLOY WAVE {uiState.wave.currentWave}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {uiState.phase === 'wave_clear' && (
+            <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center p-4">
+              <div className="pointer-events-auto w-full max-w-[330px] rounded-xl border border-emerald-500/50 bg-slate-950/95 p-4 text-center shadow-2xl backdrop-blur">
+                <div className="mx-auto mb-2 flex h-10 w-10 items-center justify-center rounded-full border border-emerald-500/50 bg-emerald-500/15 text-emerald-400">
+                  <Award className="h-5 w-5" />
+                </div>
+                <h2 className="font-mono text-sm font-extrabold uppercase tracking-wider text-emerald-400">
+                  WAVE {uiState.wave.currentWave} THREAT NEUTRALIZED
+                </h2>
+                <p className="mt-1 font-mono text-[10px] uppercase tracking-wide text-slate-300">
+                  COLLECTING SCRAP FOR COLLECTIVE EFFICIENCY
+                </p>
+
+                <div className="mt-3 grid grid-cols-3 gap-1.5 rounded-lg border border-slate-800 bg-slate-900/90 p-2 font-mono">
+                  <div>
+                    <div className="text-[9px] uppercase text-slate-400">Kills</div>
+                    <div className="text-xs font-extrabold text-slate-100">
+                      {uiState.wave.enemiesKilledThisWave}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[9px] uppercase text-slate-400">Clear Bonus</div>
+                    <div className="flex items-center justify-center gap-0.5 text-xs font-extrabold text-amber-300">
+                      <Wrench className="h-3 w-3" />+{uiState.wave.lastWaveClearBonus}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[9px] uppercase text-slate-400">Wave Total</div>
+                    <div className="text-xs font-extrabold text-amber-300">
+                      +{uiState.wave.scrapEarnedThisWave}
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleAdvanceWave}
+                  className="mt-3.5 flex w-full items-center justify-center gap-2 rounded-lg bg-red-600 px-4 py-2.5 font-mono text-xs font-extrabold uppercase tracking-wider text-white shadow-lg shadow-red-900/50 transition hover:bg-red-500 active:scale-[0.98]"
+                >
+                  <Play className="h-4 w-4 fill-current" />
+                  NEXT WAVE ({uiState.wave.currentWave + 1})
+                </button>
+              </div>
+            </div>
+          )}
+
+          {uiState.phase === 'defeat' && (
+            <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center">
+              <DefeatModal state={uiState} onRetry={handleRetryWave} />
+            </div>
+          )}
+
+          {uiState.phase === 'paused' && !settingsOpen && (
+            <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center p-4">
+              <div className="pointer-events-auto w-full max-w-[300px] rounded-xl border border-slate-700 bg-slate-950/95 p-4 text-center shadow-2xl backdrop-blur">
+                <h2 className="font-mono text-sm font-extrabold uppercase tracking-wider text-slate-100">
+                  PROTOCOL SUSPENDED
+                </h2>
+                <p className="mt-1 font-mono text-[10px] text-slate-400">
+                  Wave {uiState.wave.currentWave} paused. Resume defense or redeploy.
+                </p>
+
+                <div className="mt-3.5 space-y-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      dispatch({ type: 'SET_PAUSED', payload: { paused: false } })
+                    }
+                    className="flex w-full items-center justify-center gap-2 rounded-lg bg-red-600 px-4 py-2.5 font-mono text-xs font-extrabold uppercase tracking-wider text-white hover:bg-red-500"
+                  >
+                    <Play className="h-4 w-4 fill-current" />
+                    RESUME DEFENSE
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRetryWave}
+                    className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 font-mono text-xs font-bold uppercase text-slate-200 hover:bg-slate-700"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    RESTART WAVE {uiState.wave.currentWave}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </main>
+
+        {/* Zone 3: Thumb-Accessible Bottom Upgrade Console */}
+        <UpgradeDrawer state={uiState} dispatch={dispatch} />
+
+        {/* Settings / Telemetry / Backup Modal */}
+        {settingsOpen && (
+          <SettingsModal
+            state={uiState}
+            soundMuted={soundMuted}
+            storageFallback={storageFallback}
+            dispatch={dispatch}
+            onToggleMute={toggleMute}
+            onExportSave={exportSave}
+            onImportSave={importSave}
+            onResetSave={resetSave}
+            onClose={() => setSettingsOpen(false)}
+          />
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,192 @@
+import type { GameEvent } from '../engine/types';
+
+class SoundFXController {
+  private ctx: AudioContext | null = null;
+  private muted = false;
+  private lastShotSoundAt = 0;
+  private lastHitSoundAt = 0;
+
+  public unlock(): void {
+    if (typeof window === 'undefined') return;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return;
+
+    if (!this.ctx) {
+      this.ctx = new AudioCtx();
+    }
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+  }
+
+  public setMuted(muted: boolean): void {
+    this.muted = muted;
+  }
+
+  public isMuted(): boolean {
+    return this.muted;
+  }
+
+  public handleEvents(events: readonly GameEvent[]): void {
+    if (events.length === 0) return;
+
+    for (let i = 0; i < events.length; i++) {
+      const ev = events[i];
+      if (!ev) continue;
+
+      switch (ev.type) {
+        case 'PROJECTILE_FIRED':
+          this.playShot(ev.isMainTower, ev.unitType);
+          break;
+        case 'SPLASH_DETONATED':
+          this.playExplosion(ev.unitType === 'grenadier' ? 1 : 0.75);
+          break;
+        case 'ENEMY_HIT':
+          if (ev.isCrit) {
+            this.playCritPing();
+          }
+          break;
+        case 'ENEMY_KILLED':
+          if (ev.enemyType === 'orbital_commander') {
+            this.playBossEliminated();
+            this.vibrate(25);
+          } else {
+            this.playKillPop();
+          }
+          break;
+        case 'WALL_DAMAGED':
+          this.playWallAlarm();
+          this.vibrate(15);
+          break;
+        case 'WAVE_CLEARED':
+          this.playWaveClear();
+          break;
+        case 'WAVE_FAILED':
+          this.playDefeat();
+          this.vibrate([30, 40, 30]);
+          break;
+        case 'UPGRADE_PURCHASED':
+          this.playUpgradeClick();
+          break;
+      }
+    }
+  }
+
+  private vibrate(pattern: number | number[]): void {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try {
+        navigator.vibrate(pattern);
+      } catch {
+        // Ignore blocked haptics
+      }
+    }
+  }
+
+  private getActiveContext(): AudioContext | null {
+    if (this.muted || !this.ctx || this.ctx.state !== 'running') return null;
+    return this.ctx;
+  }
+
+  private playTone(
+    type: OscillatorType,
+    startFreq: number,
+    endFreq: number,
+    durationSec: number,
+    peakGain: number,
+    delaySec = 0,
+  ): void {
+    const ctx = this.getActiveContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime + delaySec;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(startFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + durationSec);
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(peakGain, now + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + durationSec + 0.01);
+  }
+
+  private playShot(isMainTower: boolean, unitType?: string): void {
+    const ctx = this.getActiveContext();
+    if (!ctx) return;
+    const nowMs = ctx.currentTime * 1000;
+    if (nowMs - this.lastShotSoundAt < 45) return;
+    this.lastShotSoundAt = nowMs;
+
+    if (isMainTower) {
+      this.playTone('sawtooth', 780, 210, 0.065, 0.045);
+    } else if (unitType === 'grenadier') {
+      this.playTone('triangle', 260, 110, 0.09, 0.06);
+    } else if (unitType === 'rocket_devastator') {
+      this.playTone('sawtooth', 320, 140, 0.11, 0.055);
+    } else if (unitType === 'hulk_scorcher') {
+      this.playTone('square', 220, 90, 0.1, 0.055);
+    } else {
+      this.playTone('square', 920, 360, 0.045, 0.03);
+    }
+  }
+
+  private playExplosion(intensity: number): void {
+    this.playTone('sawtooth', 160, 38, 0.18 * intensity, 0.09 * intensity);
+    this.playTone('triangle', 95, 32, 0.22 * intensity, 0.08 * intensity);
+  }
+
+  private playCritPing(): void {
+    const ctx = this.getActiveContext();
+    if (!ctx) return;
+    const nowMs = ctx.currentTime * 1000;
+    if (nowMs - this.lastHitSoundAt < 55) return;
+    this.lastHitSoundAt = nowMs;
+    this.playTone('sine', 1240, 1680, 0.055, 0.035);
+  }
+
+  private playKillPop(): void {
+    const ctx = this.getActiveContext();
+    if (!ctx) return;
+    const nowMs = ctx.currentTime * 1000;
+    if (nowMs - this.lastHitSoundAt < 40) return;
+    this.lastHitSoundAt = nowMs;
+    this.playTone('triangle', 420, 140, 0.06, 0.04);
+  }
+
+  private playBossEliminated(): void {
+    this.playTone('sawtooth', 190, 45, 0.35, 0.12);
+    this.playTone('square', 440, 880, 0.18, 0.07, 0.12);
+    this.playTone('square', 660, 1100, 0.22, 0.07, 0.24);
+  }
+
+  private playWallAlarm(): void {
+    this.playTone('square', 180, 130, 0.09, 0.065);
+  }
+
+  private playWaveClear(): void {
+    this.playTone('triangle', 440, 554, 0.12, 0.06, 0);
+    this.playTone('triangle', 554, 659, 0.14, 0.06, 0.1);
+    this.playTone('triangle', 659, 880, 0.22, 0.07, 0.2);
+  }
+
+  private playDefeat(): void {
+    this.playTone('sawtooth', 260, 180, 0.18, 0.07, 0);
+    this.playTone('sawtooth', 180, 95, 0.26, 0.08, 0.15);
+    this.playTone('sawtooth', 110, 45, 0.35, 0.08, 0.32);
+  }
+
+  private playUpgradeClick(): void {
+    this.playTone('sine', 520, 780, 0.06, 0.055);
+    this.playTone('sine', 780, 1040, 0.07, 0.05, 0.045);
+  }
+}
+
+export const soundFX = new SoundFXController();
