@@ -67,12 +67,8 @@ export class CanvasRenderer {
     ctx.fillStyle = '#090F1E';
     ctx.fillRect(0, 0, cssWidth, cssHeight);
 
-    const shake = this.particles.getScreenShakeIntensity();
-    const shakeX = shake > 0.1 ? (Math.random() - 0.5) * shake : 0;
-    const shakeY = shake > 0.1 ? (Math.random() - 0.5) * shake : 0;
-
     ctx.save();
-    ctx.translate(offsetX + shakeX * scale, offsetY + shakeY * scale);
+    ctx.translate(offsetX, offsetY);
     ctx.scale(scale, scale);
 
     ctx.beginPath();

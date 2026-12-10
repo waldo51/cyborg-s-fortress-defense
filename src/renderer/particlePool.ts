@@ -58,7 +58,6 @@ export class ParticlePool {
   private beamCursor = 0;
   private textCursor = 0;
   private wallFlashIntensity = 0;
-  private screenShakeIntensity = 0;
 
   constructor() {
     this.sparks = Array.from({ length: SPARK_POOL_SIZE }, () => ({
@@ -111,15 +110,10 @@ export class ParticlePool {
     for (let i = 0; i < this.beams.length; i++) this.beams[i]!.active = false;
     for (let i = 0; i < this.texts.length; i++) this.texts[i]!.active = false;
     this.wallFlashIntensity = 0;
-    this.screenShakeIntensity = 0;
   }
 
   public getWallFlashIntensity(): number {
     return this.wallFlashIntensity;
-  }
-
-  public getScreenShakeIntensity(): number {
-    return this.screenShakeIntensity;
   }
 
   public ingestEvents(events: readonly GameEvent[]): void {
@@ -155,10 +149,6 @@ export class ParticlePool {
           const isTitan = ev.dropType === 'factory_strider';
           this.spawnBeam(ev.x, ev.y, isTitan ? 44 : 26, isTitan ? 0.6 : 0.42);
           this.spawnRing(ev.x, ev.y, ev.impactRadius, 0.42, '#FF2E4C');
-          this.screenShakeIntensity = Math.max(
-            this.screenShakeIntensity,
-            isTitan ? 10 : 6,
-          );
           for (let j = 0; j < (isTitan ? 32 : 18); j++) {
             const angle = Math.random() * Math.PI * 2;
             const speed = 60 + Math.random() * 160;
@@ -270,7 +260,6 @@ export class ParticlePool {
           }
           if (isBoss) {
             this.spawnRing(ev.x, ev.y, 88, 0.45, '#F59E0B');
-            this.screenShakeIntensity = Math.max(this.screenShakeIntensity, 7);
           }
           this.spawnText(
             ev.x,
@@ -285,13 +274,11 @@ export class ParticlePool {
 
         case 'WALL_DAMAGED': {
           this.wallFlashIntensity = Math.min(1, this.wallFlashIntensity + 0.65);
-          this.screenShakeIntensity = Math.min(6, this.screenShakeIntensity + 2.5);
           break;
         }
 
         case 'WAVE_FAILED': {
           this.wallFlashIntensity = 1;
-          this.screenShakeIntensity = 8;
           break;
         }
 
@@ -306,9 +293,6 @@ export class ParticlePool {
 
     if (this.wallFlashIntensity > 0) {
       this.wallFlashIntensity = Math.max(0, this.wallFlashIntensity - safeDt * 2.8);
-    }
-    if (this.screenShakeIntensity > 0) {
-      this.screenShakeIntensity = Math.max(0, this.screenShakeIntensity - safeDt * 18);
     }
 
     for (let i = 0; i < this.sparks.length; i++) {
