@@ -6,6 +6,7 @@ const STORE_SAVE = 'saveState';
 const STORE_SETTINGS = 'settings';
 const KEY_PRIMARY = 'primary';
 const KEY_USER = 'user';
+const LOCAL_STORAGE_KEY = 'cyborg-defense-save-v2';
 
 export interface UserSettingsRecord {
   alwaysAutoFire: boolean;
@@ -18,6 +19,42 @@ let usingMemoryFallback = false;
 
 export function isUsingMemoryFallback(): boolean {
   return usingMemoryFallback;
+}
+
+function writeLocalMirror(progress: PersistedProgress): boolean {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(progress));
+      return true;
+    }
+  } catch {
+    // Ignore storage quota or private mode errors
+  }
+  return false;
+}
+
+export function loadLocalMirrorSync(): unknown {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+      if (raw) {
+        return JSON.parse(raw) as unknown;
+      }
+    }
+  } catch {
+    // Ignore parse/access errors
+  }
+  return memorySaveFallback ? structuredClone(memorySaveFallback) : null;
+}
+
+function clearLocalMirror(): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(LOCAL_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore
+  }
 }
 
 function openDB(): Promise<IDBDatabase> {
@@ -50,7 +87,16 @@ function openDB(): Promise<IDBDatabase> {
   });
 }
 
+export function saveProgressSyncMirror(progress: PersistedProgress): void {
+  memorySaveFallback = structuredClone(progress);
+  memorySettingsFallback = { ...progress.settings };
+  writeLocalMirror(progress);
+}
+
 export async function saveProgress(progress: PersistedProgress): Promise<void> {
+  // Always persist synchronously first so instant mobile refreshes/closes never lose upgrades
+  saveProgressSyncMirror(progress);
+
   try {
     const db = await openDB();
     await new Promise<void>((resolve, reject) => {
@@ -64,18 +110,17 @@ export async function saveProgress(progress: PersistedProgress): Promise<void> {
     usingMemoryFallback = false;
   } catch (error) {
     usingMemoryFallback = true;
-    memorySaveFallback = structuredClone(progress);
-    memorySettingsFallback = { ...progress.settings };
     if (typeof console !== 'undefined') {
-      console.warn('[Persistence] IndexedDB unavailable; using in-memory fallback', error);
+      console.warn('[Persistence] IndexedDB unavailable; using mirror/memory fallback', error);
     }
   }
 }
 
 export async function loadProgress(): Promise<unknown> {
+  const localData = loadLocalMirrorSync();
   try {
     const db = await openDB();
-    const result = await new Promise<unknown>((resolve, reject) => {
+    const idbData = await new Promise<unknown>((resolve, reject) => {
       const tx = db.transaction(STORE_SAVE, 'readonly');
       const req = tx.objectStore(STORE_SAVE).get(KEY_PRIMARY);
       req.onsuccess = () => resolve(req.result ?? null);
@@ -83,16 +128,29 @@ export async function loadProgress(): Promise<unknown> {
     });
     db.close();
     usingMemoryFallback = false;
-    return result;
+
+    if (idbData && localData) {
+      const idbTs =
+        typeof (idbData as { lastSavedAt?: unknown }).lastSavedAt === 'number'
+          ? (idbData as { lastSavedAt: number }).lastSavedAt
+          : 0;
+      const localTs =
+        typeof (localData as { lastSavedAt?: unknown }).lastSavedAt === 'number'
+          ? (localData as { lastSavedAt: number }).lastSavedAt
+          : 0;
+      return localTs > idbTs ? localData : idbData;
+    }
+    return idbData ?? localData ?? null;
   } catch {
     usingMemoryFallback = true;
-    return memorySaveFallback ? structuredClone(memorySaveFallback) : null;
+    return localData;
   }
 }
 
 export async function clearProgress(): Promise<void> {
   memorySaveFallback = null;
   memorySettingsFallback = null;
+  clearLocalMirror();
   try {
     const db = await openDB();
     await new Promise<void>((resolve, reject) => {

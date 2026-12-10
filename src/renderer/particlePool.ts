@@ -22,6 +22,15 @@ interface RingEffect {
   color: string;
 }
 
+interface DropBeamEffect {
+  active: boolean;
+  x: number;
+  y: number;
+  width: number;
+  life: number;
+  maxLife: number;
+}
+
 interface FloatingText {
   active: boolean;
   x: number;
@@ -34,16 +43,19 @@ interface FloatingText {
   fontSize: number;
 }
 
-const SPARK_POOL_SIZE = 256;
-const RING_POOL_SIZE = 48;
-const TEXT_POOL_SIZE = 64;
+const SPARK_POOL_SIZE = 320;
+const RING_POOL_SIZE = 64;
+const BEAM_POOL_SIZE = 12;
+const TEXT_POOL_SIZE = 72;
 
 export class ParticlePool {
   private readonly sparks: SparkParticle[];
   private readonly rings: RingEffect[];
+  private readonly beams: DropBeamEffect[];
   private readonly texts: FloatingText[];
   private sparkCursor = 0;
   private ringCursor = 0;
+  private beamCursor = 0;
   private textCursor = 0;
   private wallFlashIntensity = 0;
   private screenShakeIntensity = 0;
@@ -71,6 +83,15 @@ export class ParticlePool {
       color: '#F97316',
     }));
 
+    this.beams = Array.from({ length: BEAM_POOL_SIZE }, () => ({
+      active: false,
+      x: 0,
+      y: 0,
+      width: 24,
+      life: 0,
+      maxLife: 0.45,
+    }));
+
     this.texts = Array.from({ length: TEXT_POOL_SIZE }, () => ({
       active: false,
       x: 0,
@@ -85,15 +106,10 @@ export class ParticlePool {
   }
 
   public clear(): void {
-    for (let i = 0; i < this.sparks.length; i++) {
-      this.sparks[i]!.active = false;
-    }
-    for (let i = 0; i < this.rings.length; i++) {
-      this.rings[i]!.active = false;
-    }
-    for (let i = 0; i < this.texts.length; i++) {
-      this.texts[i]!.active = false;
-    }
+    for (let i = 0; i < this.sparks.length; i++) this.sparks[i]!.active = false;
+    for (let i = 0; i < this.rings.length; i++) this.rings[i]!.active = false;
+    for (let i = 0; i < this.beams.length; i++) this.beams[i]!.active = false;
+    for (let i = 0; i < this.texts.length; i++) this.texts[i]!.active = false;
     this.wallFlashIntensity = 0;
     this.screenShakeIntensity = 0;
   }
@@ -114,12 +130,12 @@ export class ParticlePool {
       switch (ev.type) {
         case 'PROJECTILE_FIRED': {
           const color =
-            ev.unitType === 'grenadier'
+            ev.unitType === 'grenadier' || ev.dropType === 'annihilator_tank'
               ? '#FB923C'
-              : ev.unitType === 'hulk_scorcher'
+              : ev.unitType === 'hulk_scorcher' || ev.dropType === 'hulk_juggernaut'
                 ? '#FACC15'
                 : '#FF4D6D';
-          for (let j = 0; j < 3; j++) {
+          for (let j = 0; j < 2; j++) {
             const spread = (Math.random() - 0.5) * 0.7;
             const speed = 45 + Math.random() * 65;
             this.spawnSpark(
@@ -127,27 +143,77 @@ export class ParticlePool {
               ev.y,
               Math.cos(ev.angleRad + spread) * speed,
               Math.sin(ev.angleRad + spread) * speed,
-              0.12 + Math.random() * 0.08,
-              ev.isMainTower ? 2.2 : 1.8,
+              0.1 + Math.random() * 0.08,
+              ev.isMainTower ? 2.1 : 1.7,
               color,
             );
           }
           break;
         }
 
-        case 'ENEMY_HIT': {
-          const sparkCount = ev.isCrit ? 8 : 4;
-          const sparkColor = ev.isCrit ? '#FACC15' : '#FF2E4C';
-          for (let j = 0; j < sparkCount; j++) {
+        case 'DROP_LANDED': {
+          const isTitan = ev.dropType === 'factory_strider';
+          this.spawnBeam(ev.x, ev.y, isTitan ? 44 : 26, isTitan ? 0.6 : 0.42);
+          this.spawnRing(ev.x, ev.y, ev.impactRadius, 0.42, '#FF2E4C');
+          this.screenShakeIntensity = Math.max(
+            this.screenShakeIntensity,
+            isTitan ? 10 : 6,
+          );
+          for (let j = 0; j < (isTitan ? 32 : 18); j++) {
             const angle = Math.random() * Math.PI * 2;
-            const speed = 35 + Math.random() * 85;
+            const speed = 60 + Math.random() * 160;
             this.spawnSpark(
               ev.x,
               ev.y,
               Math.cos(angle) * speed,
               Math.sin(angle) * speed,
-              0.16 + Math.random() * 0.14,
-              ev.isCrit ? 2.6 : 1.8,
+              0.28 + Math.random() * 0.25,
+              3,
+              j % 2 === 0 ? '#FF2E4C' : '#FACC15',
+            );
+          }
+          this.spawnText(
+            ev.x,
+            ev.y - 26,
+            isTitan ? 'FACTORY STRIDER DEPLOYED!' : 'ORBITAL DROP!',
+            '#FF4D6D',
+            isTitan ? 13 : 11,
+            1.1,
+          );
+          break;
+        }
+
+        case 'DEPLOYED_UNIT_DESTROYED': {
+          this.spawnRing(ev.x, ev.y, 34, 0.3, '#EF4444');
+          for (let j = 0; j < 14; j++) {
+            const angle = Math.random() * Math.PI * 2;
+            const speed = 40 + Math.random() * 110;
+            this.spawnSpark(
+              ev.x,
+              ev.y,
+              Math.cos(angle) * speed,
+              Math.sin(angle) * speed,
+              0.25 + Math.random() * 0.2,
+              2.6,
+              j % 2 === 0 ? '#94A3B8' : '#EF4444',
+            );
+          }
+          break;
+        }
+
+        case 'ENEMY_HIT': {
+          const sparkCount = ev.isCrit ? 6 : 3;
+          const sparkColor = ev.isCrit ? '#FACC15' : '#FF2E4C';
+          for (let j = 0; j < sparkCount; j++) {
+            const angle = Math.random() * Math.PI * 2;
+            const speed = 35 + Math.random() * 80;
+            this.spawnSpark(
+              ev.x,
+              ev.y,
+              Math.cos(angle) * speed,
+              Math.sin(angle) * speed,
+              0.14 + Math.random() * 0.12,
+              ev.isCrit ? 2.4 : 1.7,
               sparkColor,
             );
           }
@@ -156,25 +222,30 @@ export class ParticlePool {
             ev.y - 10,
             ev.isCrit ? `${ev.damage}!` : `${ev.damage}`,
             ev.isCrit ? '#FDE047' : ev.isSplash ? '#FB923C' : '#F8FAFC',
-            ev.isCrit ? 13 : 10,
-            0.52,
+            ev.isCrit ? 12 : 9.5,
+            0.48,
           );
           break;
         }
 
         case 'SPLASH_DETONATED': {
-          const color = ev.unitType === 'hulk_scorcher' ? '#FACC15' : '#F97316';
+          const color =
+            ev.unitType === 'hulk_scorcher' || ev.unitType === 'hulk_juggernaut'
+              ? '#FACC15'
+              : ev.unitType === 'factory_strider'
+                ? '#FF2E4C'
+                : '#F97316';
           this.spawnRing(ev.x, ev.y, ev.radius, 0.28, color);
-          for (let j = 0; j < 14; j++) {
+          for (let j = 0; j < 12; j++) {
             const angle = Math.random() * Math.PI * 2;
-            const speed = 50 + Math.random() * 120;
+            const speed = 50 + Math.random() * 110;
             this.spawnSpark(
               ev.x,
               ev.y,
               Math.cos(angle) * speed,
               Math.sin(angle) * speed,
-              0.22 + Math.random() * 0.2,
-              2.8,
+              0.2 + Math.random() * 0.18,
+              2.6,
               j % 2 === 0 ? '#FB923C' : '#FDE047',
             );
           }
@@ -183,38 +254,38 @@ export class ParticlePool {
 
         case 'ENEMY_KILLED': {
           const isBoss = ev.enemyType === 'orbital_commander';
-          const count = isBoss ? 36 : 12;
+          const count = isBoss ? 36 : 10;
           for (let j = 0; j < count; j++) {
             const angle = Math.random() * Math.PI * 2;
-            const speed = (isBoss ? 70 : 40) + Math.random() * (isBoss ? 170 : 95);
+            const speed = (isBoss ? 70 : 40) + Math.random() * (isBoss ? 170 : 90);
             this.spawnSpark(
               ev.x,
               ev.y,
               Math.cos(angle) * speed,
               Math.sin(angle) * speed,
-              0.28 + Math.random() * 0.28,
-              isBoss ? 3.5 : 2.4,
+              0.26 + Math.random() * 0.25,
+              isBoss ? 3.5 : 2.3,
               j % 3 === 0 ? '#38BDF8' : j % 3 === 1 ? '#F59E0B' : '#EF4444',
             );
           }
           if (isBoss) {
-            this.spawnRing(ev.x, ev.y, 85, 0.45, '#F59E0B');
+            this.spawnRing(ev.x, ev.y, 88, 0.45, '#F59E0B');
             this.screenShakeIntensity = Math.max(this.screenShakeIntensity, 7);
           }
           this.spawnText(
             ev.x,
             ev.y - 16,
-            `+${ev.scrap} SCRAP`,
+            `+${ev.scrap}`,
             '#FBBF24',
             isBoss ? 14 : 10,
-            0.85,
+            0.8,
           );
           break;
         }
 
         case 'WALL_DAMAGED': {
           this.wallFlashIntensity = Math.min(1, this.wallFlashIntensity + 0.65);
-          this.screenShakeIntensity = Math.min(6, this.screenShakeIntensity + 2.8);
+          this.screenShakeIntensity = Math.min(6, this.screenShakeIntensity + 2.5);
           break;
         }
 
@@ -258,9 +329,14 @@ export class ParticlePool {
       const r = this.rings[i]!;
       if (!r.active) continue;
       r.life -= safeDt;
-      if (r.life <= 0) {
-        r.active = false;
-      }
+      if (r.life <= 0) r.active = false;
+    }
+
+    for (let i = 0; i < this.beams.length; i++) {
+      const b = this.beams[i]!;
+      if (!b.active) continue;
+      b.life -= safeDt;
+      if (b.life <= 0) b.active = false;
     }
 
     for (let i = 0; i < this.texts.length; i++) {
@@ -276,6 +352,23 @@ export class ParticlePool {
   }
 
   public render(ctx: CanvasRenderingContext2D): void {
+    // 0. Descending Orbital Drop Beams
+    for (let i = 0; i < this.beams.length; i++) {
+      const b = this.beams[i]!;
+      if (!b.active) continue;
+      const alpha = Math.max(0, b.life / b.maxLife);
+      const w = b.width * (0.4 + alpha * 0.6);
+
+      ctx.save();
+      ctx.globalAlpha = alpha * 0.45;
+      ctx.fillStyle = '#FF2E4C';
+      ctx.fillRect(b.x - w / 2, 0, w, b.y);
+      ctx.globalAlpha = alpha * 0.85;
+      ctx.fillStyle = '#FFE4E6';
+      ctx.fillRect(b.x - w * 0.16, 0, w * 0.32, b.y);
+      ctx.restore();
+    }
+
     // 1. Shockwave rings
     for (let i = 0; i < this.rings.length; i++) {
       const r = this.rings[i]!;
@@ -364,6 +457,17 @@ export class ParticlePool {
     r.life = maxLife;
     r.maxLife = maxLife;
     r.color = color;
+  }
+
+  private spawnBeam(x: number, y: number, width: number, maxLife: number): void {
+    const b = this.beams[this.beamCursor]!;
+    this.beamCursor = (this.beamCursor + 1) % BEAM_POOL_SIZE;
+    b.active = true;
+    b.x = x;
+    b.y = y;
+    b.width = width;
+    b.life = maxLife;
+    b.maxLife = maxLife;
   }
 
   private spawnText(

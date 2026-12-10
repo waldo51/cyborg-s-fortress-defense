@@ -4,21 +4,35 @@ import {
   Crosshair,
   Flame,
   Lock,
+  Orbit,
   Rocket,
   Shield,
   Sparkles,
   Wrench,
   Zap,
 } from 'lucide-react';
-import { TURRET_ARCHETYPES } from '../../engine/config';
 import {
-  getMainTowerUpgradeCost,
+  DROP_UNIT_CONFIGS,
+  MAX_UPGRADE_LEVEL,
+  MULTI_SHOT_TIERS,
+  TURRET_ARCHETYPES,
+} from '../../engine/config';
+import {
+  computeDropUnitCombatStats,
+  formatCompactNumber,
+  getDropUnlockCost,
+  getDropUpgradeCost,
+  getMainTowerSingleCost,
   getNextMultiShotTierLabel,
+  getTurretSingleCost,
   getTurretUnlockCost,
-  getTurretUpgradeCost,
-  getWallUpgradeCost,
+  getWallSingleCost,
+  isDropWaveUnlocked,
+  isTurretWaveUnlocked,
+  previewBulkCost,
 } from '../../engine/selectors';
 import type {
+  DropUnitType,
   GameAction,
   GameState,
   MainTowerUpgradeStat,
@@ -28,7 +42,8 @@ import type {
   WallUpgradeStat,
 } from '../../engine/types';
 
-type DrawerTab = 'grunt' | 'units' | 'wall';
+type DrawerTab = 'grunt' | 'units' | 'drops' | 'wall';
+type BulkCount = 1 | 5 | 10;
 
 interface UpgradeDrawerProps {
   state: GameState;
@@ -42,10 +57,12 @@ const PRIORITY_CYCLE: readonly TurretPriority[] = [
 ];
 
 const PRIORITY_LABELS: Record<TurretPriority, string> = {
-  nearest_to_wall: 'NEAR WALL',
+  nearest_to_wall: 'NEAR',
   lowest_hp: 'LOW HP',
   highest_hp: 'HIGH HP',
 };
+
+const BULK_CYCLE: readonly BulkCount[] = [1, 5, 10];
 
 function getNextPriority(current: TurretPriority): TurretPriority {
   const idx = PRIORITY_CYCLE.indexOf(current);
@@ -54,20 +71,33 @@ function getNextPriority(current: TurretPriority): TurretPriority {
 
 export function UpgradeDrawer({ state, dispatch }: UpgradeDrawerProps) {
   const [activeTab, setActiveTab] = useState<DrawerTab>('grunt');
+  const [bulkCount, setBulkCount] = useState<BulkCount>(1);
+
+  const cycleBulk = () => {
+    const idx = BULK_CYCLE.indexOf(bulkCount);
+    setBulkCount(BULK_CYCLE[(idx + 1) % BULK_CYCLE.length] ?? 1);
+  };
 
   const buyMain = (stat: MainTowerUpgradeStat) => {
-    dispatch({ type: 'UPGRADE_MAIN_TOWER', payload: { stat } });
+    dispatch({ type: 'UPGRADE_MAIN_TOWER', payload: { stat, count: bulkCount } });
   };
 
   const buyWall = (stat: WallUpgradeStat) => {
-    dispatch({ type: 'UPGRADE_WALL', payload: { stat } });
+    dispatch({ type: 'UPGRADE_WALL', payload: { stat, count: bulkCount } });
   };
 
   const buyTurret = (slotIndex: TurretSlotIndex, stat: TurretUpgradeStat) => {
-    dispatch({ type: 'UPGRADE_TURRET', payload: { slotIndex, stat } });
+    dispatch({
+      type: 'UPGRADE_TURRET',
+      payload: { slotIndex, stat, count: bulkCount },
+    });
   };
 
-  const renderCostBadge = (cost: number | null) => {
+  const buyDropUpgrade = (dropType: DropUnitType) => {
+    dispatch({ type: 'UPGRADE_DROP', payload: { dropType, count: bulkCount } });
+  };
+
+  const renderCostBadge = (cost: number | null, suffix?: string) => {
     if (cost === null) {
       return (
         <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-400">
@@ -84,8 +114,9 @@ export function UpgradeDrawer({ state, dispatch }: UpgradeDrawerProps) {
             : 'bg-slate-800/90 text-slate-500'
         }`}
       >
-        <Wrench className="h-2.5 w-2.5" />
-        {cost}
+        <Wrench className="h-2.5 w-2.5 shrink-0" />
+        {formatCompactNumber(cost)}
+        {suffix ? <span className="text-[8.5px] opacity-80">{suffix}</span> : null}
       </span>
     );
   };
@@ -95,43 +126,50 @@ export function UpgradeDrawer({ state, dispatch }: UpgradeDrawerProps) {
     label: string;
     value: string;
     subtext: string;
-    cost: number | null;
+    currentLevel: number;
+    maxLevel: number;
   }> = [
     {
       stat: 'damage',
       label: 'Laser Damage',
-      value: `${state.mainTower.damage}`,
-      subtext: `Lv.${state.mainTower.damageLevel} (+6)`,
-      cost: getMainTowerUpgradeCost(state.mainTower, 'damage'),
+      value: `${formatCompactNumber(state.mainTower.damage)}`,
+      subtext: `Lv.${state.mainTower.damageLevel}/${MAX_UPGRADE_LEVEL}`,
+      currentLevel: state.mainTower.damageLevel,
+      maxLevel: MAX_UPGRADE_LEVEL,
     },
     {
       stat: 'fireRate',
-      label: 'Fire Rate',
+      label: 'Blaster Speed',
       value: `${(1000 / state.mainTower.cooldownMs).toFixed(1)}/s`,
-      subtext: `Lv.${state.mainTower.fireRateLevel} (${state.mainTower.cooldownMs}ms)`,
-      cost: getMainTowerUpgradeCost(state.mainTower, 'fireRate'),
+      subtext: `Lv.${state.mainTower.fireRateLevel}/${MAX_UPGRADE_LEVEL} (${state.mainTower.cooldownMs}ms)`,
+      currentLevel: state.mainTower.fireRateLevel,
+      maxLevel: MAX_UPGRADE_LEVEL,
     },
     {
       stat: 'speed',
       label: 'Bolt Velocity',
-      value: `${state.mainTower.projectileSpeed}`,
-      subtext: `Lv.${state.mainTower.speedLevel} (+45 px/s)`,
-      cost: getMainTowerUpgradeCost(state.mainTower, 'speed'),
+      value: `${formatCompactNumber(state.mainTower.projectileSpeed)}`,
+      subtext: `Lv.${state.mainTower.speedLevel}/${MAX_UPGRADE_LEVEL}`,
+      currentLevel: state.mainTower.speedLevel,
+      maxLevel: MAX_UPGRADE_LEVEL,
     },
     {
       stat: 'crit',
       label: 'Crit Optics',
-      value: `${(state.mainTower.critChance * 100).toFixed(1)}%`,
-      subtext: `Lv.${state.mainTower.critLevel} (2x dmg)`,
-      cost: getMainTowerUpgradeCost(state.mainTower, 'crit'),
+      value: `${(state.mainTower.critChance * 100).toFixed(0)}% · ${state.mainTower.critMultiplier.toFixed(2)}x`,
+      subtext: `Lv.${state.mainTower.critLevel}/${MAX_UPGRADE_LEVEL}`,
+      currentLevel: state.mainTower.critLevel,
+      maxLevel: MAX_UPGRADE_LEVEL,
     },
     {
       stat: 'multiShot',
       label: 'Multi-Shot / Pierce',
       value: `${state.mainTower.projectileCount}x / P${state.mainTower.pierceCount}`,
       subtext:
-        getNextMultiShotTierLabel(state.mainTower.multiShotLevel) ?? 'All tiers installed',
-      cost: getMainTowerUpgradeCost(state.mainTower, 'multiShot'),
+        getNextMultiShotTierLabel(state.mainTower.multiShotLevel) ??
+        'All 10 tiers installed',
+      currentLevel: state.mainTower.multiShotLevel,
+      maxLevel: MULTI_SHOT_TIERS.length,
     },
   ];
 
@@ -140,83 +178,105 @@ export function UpgradeDrawer({ state, dispatch }: UpgradeDrawerProps) {
     label: string;
     value: string;
     subtext: string;
-    cost: number | null;
+    currentLevel: number;
   }> = [
     {
       stat: 'maxHp',
       label: 'Max Integrity',
-      value: `${state.wall.maxHp} HP`,
-      subtext: `Lv.${state.wall.levelHp} (+60 HP)`,
-      cost: getWallUpgradeCost(state.wall, 'maxHp'),
+      value: `${formatCompactNumber(state.wall.maxHp)} HP`,
+      subtext: `Lv.${state.wall.levelHp}/${MAX_UPGRADE_LEVEL}`,
+      currentLevel: state.wall.levelHp,
     },
     {
       stat: 'armor',
       label: 'Reinforced Plating',
       value: `-${state.wall.armor} dmg`,
-      subtext: `Lv.${state.wall.levelArmor} (+2 soak, 70% cap)`,
-      cost: getWallUpgradeCost(state.wall, 'armor'),
+      subtext: `Lv.${state.wall.levelArmor}/${MAX_UPGRADE_LEVEL} (75% cap)`,
+      currentLevel: state.wall.levelArmor,
     },
     {
       stat: 'regen',
       label: 'Nanite Auto-Repair',
       value: `${state.wall.hpRegenPerSec.toFixed(1)}/s`,
-      subtext: `Lv.${state.wall.levelRegen} (+1.5 HP/s)`,
-      cost: getWallUpgradeCost(state.wall, 'regen'),
+      subtext: `Lv.${state.wall.levelRegen}/${MAX_UPGRADE_LEVEL}`,
+      currentLevel: state.wall.levelRegen,
     },
   ];
 
   const unlockedUnitCount = state.turretSlots.filter((s) => s.isUnlocked).length;
+  const unlockedDropCount = state.dropSlots.filter((d) => d.isUnlocked).length;
 
   return (
     <section
       aria-label="Fabricator Upgrade Console"
-      className="relative z-20 flex h-[28dvh] min-h-[192px] max-h-[250px] shrink-0 flex-col border-t border-slate-700/80 bg-slate-950/95"
+      className="relative z-20 flex h-[29dvh] min-h-[200px] max-h-[264px] shrink-0 flex-col border-t border-slate-700/80 bg-slate-950/95"
     >
-      {/* Segmented Tab Strip + Auto-Fire Toggle */}
-      <div className="flex shrink-0 items-center justify-between gap-1.5 border-b border-slate-800 px-2 py-1.5">
-        <div className="grid flex-1 grid-cols-3 gap-1 rounded-md bg-slate-900 p-0.5">
+      {/* Segmented 4-Tab Strip + Bulk Buy & Auto-Fire Controls */}
+      <div className="flex shrink-0 items-center justify-between gap-1 border-b border-slate-800 px-2 py-1.5">
+        <div className="grid flex-1 grid-cols-4 gap-0.5 rounded-md bg-slate-900 p-0.5">
           <button
             type="button"
             onClick={() => setActiveTab('grunt')}
-            className={`flex items-center justify-center gap-1 rounded py-1 font-mono text-[11px] font-bold uppercase tracking-wide transition ${
+            className={`flex items-center justify-center gap-0.5 rounded py-1 font-mono text-[10px] font-bold uppercase transition ${
               activeTab === 'grunt'
                 ? 'bg-red-600 text-white shadow'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Crosshair className="h-3.5 w-3.5" />
+            <Crosshair className="h-3 w-3 shrink-0" />
             Grunt
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('units')}
-            className={`flex items-center justify-center gap-1 rounded py-1 font-mono text-[11px] font-bold uppercase tracking-wide transition ${
+            className={`flex items-center justify-center gap-0.5 rounded py-1 font-mono text-[10px] font-bold uppercase transition ${
               activeTab === 'units'
                 ? 'bg-red-600 text-white shadow'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Bot className="h-3.5 w-3.5" />
-            Units ({unlockedUnitCount}/4)
+            <Bot className="h-3 w-3 shrink-0" />
+            {unlockedUnitCount}/6
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('drops')}
+            className={`flex items-center justify-center gap-0.5 rounded py-1 font-mono text-[10px] font-bold uppercase transition ${
+              activeTab === 'drops'
+                ? 'bg-red-600 text-white shadow'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Orbit className="h-3 w-3 shrink-0" />
+            {unlockedDropCount}/4
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('wall')}
-            className={`flex items-center justify-center gap-1 rounded py-1 font-mono text-[11px] font-bold uppercase tracking-wide transition ${
+            className={`flex items-center justify-center gap-0.5 rounded py-1 font-mono text-[10px] font-bold uppercase transition ${
               activeTab === 'wall'
                 ? 'bg-red-600 text-white shadow'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Shield className="h-3.5 w-3.5" />
+            <Shield className="h-3 w-3 shrink-0" />
             Wall
           </button>
         </div>
 
         <button
           type="button"
+          onClick={cycleBulk}
+          className="flex shrink-0 items-center rounded-md border border-slate-700 bg-slate-900 px-1.5 py-1.5 font-mono text-[10px] font-extrabold text-amber-300 hover:border-amber-400/60"
+          title="Upgrade purchase quantity (1x / 5x / 10x)"
+        >
+          +{bulkCount}
+        </button>
+
+        <button
+          type="button"
           onClick={() => dispatch({ type: 'TOGGLE_AUTO_FIRE' })}
-          className={`flex shrink-0 items-center gap-1 rounded-md border px-2 py-1.5 font-mono text-[10px] font-bold uppercase transition ${
+          className={`flex shrink-0 items-center gap-0.5 rounded-md border px-1.5 py-1.5 font-mono text-[10px] font-bold uppercase transition ${
             state.aim.alwaysAutoFire
               ? 'border-red-500/80 bg-red-500/20 text-red-300'
               : 'border-slate-700 bg-slate-900 text-slate-400'
@@ -233,15 +293,29 @@ export function UpgradeDrawer({ state, dispatch }: UpgradeDrawerProps) {
         {activeTab === 'grunt' && (
           <div className="grid grid-cols-2 gap-1.5">
             {mainUpgradeRows.map((row, idx) => {
-              const canAfford = row.cost !== null && state.scrap >= row.cost;
+              const singleCost = getMainTowerSingleCost(row.stat, row.currentLevel);
+              const bulk = previewBulkCost(
+                row.currentLevel,
+                row.maxLevel,
+                bulkCount,
+                (lvl) => getMainTowerSingleCost(row.stat, lvl),
+              );
+              const displayCost =
+                bulk && state.scrap >= bulk.totalCost ? bulk.totalCost : singleCost;
+              const suffix =
+                bulk && bulk.levelsBought > 1 && state.scrap >= bulk.totalCost
+                  ? ` (×${bulk.levelsBought})`
+                  : undefined;
+              const canAfford = singleCost !== null && state.scrap >= singleCost;
               const isWide = idx === mainUpgradeRows.length - 1;
+
               return (
                 <button
                   key={row.stat}
                   type="button"
                   disabled={!canAfford}
                   onClick={() => buyMain(row.stat)}
-                  className={`flex items-center justify-between gap-2 rounded-md border px-2.5 py-2 text-left transition ${
+                  className={`flex items-center justify-between gap-1.5 rounded-md border px-2 py-2 text-left transition ${
                     isWide ? 'col-span-2' : ''
                   } ${
                     canAfford
@@ -250,19 +324,17 @@ export function UpgradeDrawer({ state, dispatch }: UpgradeDrawerProps) {
                   }`}
                 >
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate font-mono text-[11px] font-bold text-slate-100">
+                    <div className="flex items-center gap-1">
+                      <span className="truncate font-mono text-[10.5px] font-bold text-slate-100">
                         {row.label}
                       </span>
-                      <span className="font-mono text-[11px] font-extrabold text-red-400">
-                        {row.value}
-                      </span>
                     </div>
-                    <div className="truncate font-mono text-[10px] text-slate-400">
-                      {row.subtext}
+                    <div className="flex items-center gap-1.5 font-mono text-[10px]">
+                      <span className="font-extrabold text-red-400">{row.value}</span>
+                      <span className="truncate text-slate-400">{row.subtext}</span>
                     </div>
                   </div>
-                  {renderCostBadge(row.cost)}
+                  {renderCostBadge(displayCost, suffix)}
                 </button>
               );
             })}
@@ -274,16 +346,18 @@ export function UpgradeDrawer({ state, dispatch }: UpgradeDrawerProps) {
             {state.turretSlots.map((slot) => {
               const archetype = TURRET_ARCHETYPES[slot.slotIndex];
               const unlockCost = getTurretUnlockCost(slot.slotIndex);
-              const canUnlock = !slot.isUnlocked && state.scrap >= unlockCost;
+              const waveUnlocked = isTurretWaveUnlocked(state, slot.slotIndex);
+              const canUnlock =
+                !slot.isUnlocked && waveUnlocked && state.scrap >= unlockCost;
 
               const UnitIcon =
                 slot.unitType === 'grenadier'
                   ? Sparkles
-                  : slot.unitType === 'heavy_devastator'
-                    ? Zap
-                    : slot.unitType === 'rocket_devastator'
-                      ? Rocket
-                      : Flame;
+                  : slot.unitType === 'rocket_devastator'
+                    ? Rocket
+                    : slot.unitType === 'hulk_scorcher'
+                      ? Flame
+                      : Zap;
 
               if (!slot.isUnlocked) {
                 return (
@@ -316,14 +390,16 @@ export function UpgradeDrawer({ state, dispatch }: UpgradeDrawerProps) {
                         </div>
                       </div>
                     </div>
-                    {renderCostBadge(unlockCost)}
+                    {waveUnlocked ? (
+                      renderCostBadge(unlockCost)
+                    ) : (
+                      <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-red-400">
+                        WAVE {archetype.requiredWave}
+                      </span>
+                    )}
                   </button>
                 );
               }
-
-              const dmgCost = getTurretUpgradeCost(slot, 'damage');
-              const frCost = getTurretUpgradeCost(slot, 'fireRate');
-              const rngCost = getTurretUpgradeCost(slot, 'range');
 
               return (
                 <div
@@ -367,25 +443,30 @@ export function UpgradeDrawer({ state, dispatch }: UpgradeDrawerProps) {
                       [
                         {
                           stat: 'damage' as const,
-                          label: 'DMG',
-                          val: `${slot.damage}`,
-                          cost: dmgCost,
+                          label: `DMG L${slot.damageLevel}`,
+                          val: `${formatCompactNumber(slot.damage)}`,
+                          lvl: slot.damageLevel,
                         },
                         {
                           stat: 'fireRate' as const,
-                          label: 'RATE',
+                          label: `SPD L${slot.fireRateLevel}`,
                           val: `${(1000 / slot.cooldownMs).toFixed(1)}/s`,
-                          cost: frCost,
+                          lvl: slot.fireRateLevel,
                         },
                         {
                           stat: 'range' as const,
-                          label: 'RNG',
+                          label: `RNG L${slot.rangeLevel}`,
                           val: `${slot.range}`,
-                          cost: rngCost,
+                          lvl: slot.rangeLevel,
                         },
                       ] as const
                     ).map((btn) => {
-                      const canBuy = btn.cost !== null && state.scrap >= btn.cost;
+                      const singleCost = getTurretSingleCost(
+                        slot.slotIndex,
+                        btn.stat,
+                        btn.lvl,
+                      );
+                      const canBuy = singleCost !== null && state.scrap >= singleCost;
                       return (
                         <button
                           key={btn.stat}
@@ -398,10 +479,13 @@ export function UpgradeDrawer({ state, dispatch }: UpgradeDrawerProps) {
                               : 'border-slate-800 bg-slate-950/60 opacity-60'
                           }`}
                         >
-                          <span className="text-[9px] font-bold text-slate-400">
-                            {btn.label} <span className="text-slate-100">{btn.val}</span>
+                          <span className="text-[8.5px] font-bold text-slate-400">
+                            {btn.label}
                           </span>
-                          <div className="mt-0.5">{renderCostBadge(btn.cost)}</div>
+                          <span className="text-[9.5px] font-extrabold text-slate-100">
+                            {btn.val}
+                          </span>
+                          <div className="mt-0.5">{renderCostBadge(singleCost)}</div>
                         </button>
                       );
                     })}
@@ -412,10 +496,120 @@ export function UpgradeDrawer({ state, dispatch }: UpgradeDrawerProps) {
           </div>
         )}
 
+        {activeTab === 'drops' && (
+          <div className="grid grid-cols-1 gap-1.5">
+            {state.dropSlots.map((slot) => {
+              const cfg =
+                DROP_UNIT_CONFIGS.find((c) => c.dropType === slot.dropType) ??
+                DROP_UNIT_CONFIGS[0];
+              const waveUnlocked = isDropWaveUnlocked(state, slot.dropType);
+              const unlockCost = getDropUnlockCost(slot.dropType);
+              const canUnlock =
+                !slot.isUnlocked && waveUnlocked && state.scrap >= unlockCost;
+
+              if (!slot.isUnlocked) {
+                return (
+                  <button
+                    key={slot.dropType}
+                    type="button"
+                    disabled={!canUnlock}
+                    onClick={() =>
+                      dispatch({
+                        type: 'UNLOCK_DROP',
+                        payload: { dropType: slot.dropType },
+                      })
+                    }
+                    className={`flex items-center justify-between gap-2 rounded-md border px-2.5 py-2 text-left transition ${
+                      canUnlock
+                        ? 'border-red-500/70 bg-slate-900 hover:bg-slate-800/90 active:scale-[0.99]'
+                        : 'border-slate-800 bg-slate-900/40 opacity-65'
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-red-950/70 text-red-400">
+                        <Orbit className="h-3.5 w-3.5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="truncate font-mono text-[11px] font-bold text-slate-100">
+                          {cfg.displayName}
+                        </div>
+                        <div className="truncate font-mono text-[10px] text-slate-400">
+                          {cfg.roleSummary}
+                        </div>
+                      </div>
+                    </div>
+                    {waveUnlocked ? (
+                      renderCostBadge(unlockCost)
+                    ) : (
+                      <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-red-400">
+                        WAVE {cfg.requiredWave}
+                      </span>
+                    )}
+                  </button>
+                );
+              }
+
+              const combat = computeDropUnitCombatStats(slot.dropType, slot.level);
+              const upgradeCost = getDropUpgradeCost(slot);
+              const canUpgrade = upgradeCost !== null && state.scrap >= upgradeCost;
+
+              return (
+                <div
+                  key={slot.dropType}
+                  className="flex items-center justify-between gap-2 rounded-md border border-red-900/60 bg-slate-900/95 px-2.5 py-2"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <Orbit className="h-3.5 w-3.5 shrink-0 text-red-400" />
+                      <span className="truncate font-mono text-[11px] font-bold text-slate-100">
+                        {cfg.displayName}
+                      </span>
+                      <span className="rounded bg-slate-800 px-1 py-0.5 font-mono text-[9px] font-bold text-amber-300">
+                        Lv.{slot.level}/{MAX_UPGRADE_LEVEL}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 font-mono text-[9.5px] text-slate-400">
+                      HP {formatCompactNumber(combat.maxHp)} · DMG{' '}
+                      {formatCompactNumber(combat.damage)} · CD{' '}
+                      {(combat.deployCooldownMs / 1000).toFixed(0)}s
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!canUpgrade}
+                    onClick={() => buyDropUpgrade(slot.dropType)}
+                    className={`shrink-0 rounded-md border px-2 py-1.5 font-mono transition ${
+                      canUpgrade
+                        ? 'border-amber-500/60 bg-slate-800 hover:bg-slate-700'
+                        : 'border-slate-800 bg-slate-950/60 opacity-60'
+                    }`}
+                  >
+                    {renderCostBadge(upgradeCost)}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
         {activeTab === 'wall' && (
           <div className="grid grid-cols-1 gap-1.5">
             {wallUpgradeRows.map((row) => {
-              const canAfford = row.cost !== null && state.scrap >= row.cost;
+              const singleCost = getWallSingleCost(row.stat, row.currentLevel);
+              const bulk = previewBulkCost(
+                row.currentLevel,
+                MAX_UPGRADE_LEVEL,
+                bulkCount,
+                (lvl) => getWallSingleCost(row.stat, lvl),
+              );
+              const displayCost =
+                bulk && state.scrap >= bulk.totalCost ? bulk.totalCost : singleCost;
+              const suffix =
+                bulk && bulk.levelsBought > 1 && state.scrap >= bulk.totalCost
+                  ? ` (×${bulk.levelsBought})`
+                  : undefined;
+              const canAfford = singleCost !== null && state.scrap >= singleCost;
+
               return (
                 <button
                   key={row.stat}
@@ -441,7 +635,7 @@ export function UpgradeDrawer({ state, dispatch }: UpgradeDrawerProps) {
                       {row.subtext}
                     </div>
                   </div>
-                  {renderCostBadge(row.cost)}
+                  {renderCostBadge(displayCost, suffix)}
                 </button>
               );
             })}

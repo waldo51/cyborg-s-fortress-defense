@@ -181,6 +181,12 @@ export function SettingsModal({
                   {state.stats.totalDamageDealt.toLocaleString()}
                 </span>
               </div>
+              <div className="col-span-2 flex justify-between border-t border-slate-800/80 pt-1">
+                <span className="text-slate-400">Orbital Drops Deployed</span>
+                <span className="font-bold text-red-400">
+                  {state.stats.totalDropsDeployed.toLocaleString()}
+                </span>
+              </div>
             </div>
           </div>
 

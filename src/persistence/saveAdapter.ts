@@ -2,15 +2,20 @@ import type { PersistedProgress } from '../engine/types';
 import {
   clearProgress,
   isUsingMemoryFallback,
+  loadLocalMirrorSync,
   loadProgress,
   saveProgress,
+  saveProgressSyncMirror,
 } from './db';
 import { migratePersistedProgress } from './migrations';
 
-let pendingTimer: ReturnType<typeof setTimeout> | null = null;
-let latestQueued: PersistedProgress | null = null;
+export { isUsingMemoryFallback, saveProgressSyncMirror };
 
-export { isUsingMemoryFallback };
+export function loadMigratedProgressSync(): PersistedProgress | null {
+  const raw = loadLocalMirrorSync();
+  if (raw === null || raw === undefined) return null;
+  return migratePersistedProgress(raw);
+}
 
 export async function loadMigratedProgress(): Promise<PersistedProgress | null> {
   const raw = await loadProgress();
@@ -19,38 +24,10 @@ export async function loadMigratedProgress(): Promise<PersistedProgress | null> 
 }
 
 export async function saveProgressNow(progress: PersistedProgress): Promise<void> {
-  if (pendingTimer !== null) {
-    clearTimeout(pendingTimer);
-    pendingTimer = null;
-  }
-  latestQueued = null;
   await saveProgress(progress);
 }
 
-export function saveProgressDebounced(
-  progress: PersistedProgress,
-  delayMs = 200,
-): void {
-  latestQueued = progress;
-  if (pendingTimer !== null) {
-    clearTimeout(pendingTimer);
-  }
-  pendingTimer = setTimeout(() => {
-    pendingTimer = null;
-    if (latestQueued) {
-      const toWrite = latestQueued;
-      latestQueued = null;
-      void saveProgress(toWrite);
-    }
-  }, delayMs);
-}
-
 export async function clearSavedProgress(): Promise<void> {
-  if (pendingTimer !== null) {
-    clearTimeout(pendingTimer);
-    pendingTimer = null;
-  }
-  latestQueued = null;
   await clearProgress();
 }
 

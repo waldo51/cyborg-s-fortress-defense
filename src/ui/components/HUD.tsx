@@ -1,5 +1,5 @@
 import { FastForward, Pause, Play, Settings, Shield, Wrench } from 'lucide-react';
-import { getWaveProgressRatio } from '../../engine/selectors';
+import { formatCompactNumber, getWaveProgressRatio } from '../../engine/selectors';
 import type { GameAction, GameState } from '../../engine/types';
 
 interface HUDProps {
@@ -24,7 +24,7 @@ export function HUD({ state, dispatch, onOpenSettings }: HUDProps) {
   return (
     <header className="relative z-20 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-slate-700/80 bg-slate-950/95 px-2.5 backdrop-blur">
       {/* Wave Counter + Progress */}
-      <div className="flex min-w-[78px] flex-col justify-center">
+      <div className="flex min-w-[74px] flex-col justify-center">
         <div className="flex items-baseline gap-1.5">
           <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-red-400">
             WAVE
@@ -49,7 +49,8 @@ export function HUD({ state, dispatch, onOpenSettings }: HUDProps) {
             WALL
           </span>
           <span className="font-bold text-slate-100">
-            {Math.ceil(state.wall.hp)}/{state.wall.maxHp}
+            {formatCompactNumber(Math.ceil(state.wall.hp))}/
+            {formatCompactNumber(state.wall.maxHp)}
           </span>
         </div>
         <div className="relative mt-1 h-2.5 w-full overflow-hidden rounded-sm border border-slate-700 bg-slate-900">
@@ -57,7 +58,6 @@ export function HUD({ state, dispatch, onOpenSettings }: HUDProps) {
             className={`h-full transition-[width] duration-100 ${hpBarColor}`}
             style={{ width: `${Math.round(hpRatio * 100)}%` }}
           />
-          {/* Segmented divider overlays */}
           <div className="pointer-events-none absolute inset-0 grid grid-cols-5">
             <div className="border-r border-slate-950/70" />
             <div className="border-r border-slate-950/70" />
@@ -72,7 +72,7 @@ export function HUD({ state, dispatch, onOpenSettings }: HUDProps) {
       <div className="flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 font-mono">
         <Wrench className="h-3.5 w-3.5 text-amber-400" />
         <span className="text-xs font-extrabold text-amber-300">
-          {state.scrap.toLocaleString()}
+          {formatCompactNumber(state.scrap)}
         </span>
       </div>
 
@@ -82,7 +82,7 @@ export function HUD({ state, dispatch, onOpenSettings }: HUDProps) {
           type="button"
           onClick={() => dispatch({ type: 'TOGGLE_SPEED' })}
           aria-label={`Game speed ${state.speedMultiplier}x`}
-          className={`flex h-8 min-w-[38px] items-center justify-center gap-0.5 rounded-md border font-mono text-xs font-bold transition ${
+          className={`flex h-8 min-w-[36px] items-center justify-center gap-0.5 rounded-md border font-mono text-xs font-bold transition ${
             state.speedMultiplier === 2
               ? 'border-red-500/80 bg-red-500/20 text-red-300'
               : 'border-slate-700 bg-slate-800/80 text-slate-300 hover:bg-slate-800'

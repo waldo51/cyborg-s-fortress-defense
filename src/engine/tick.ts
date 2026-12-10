@@ -5,8 +5,8 @@ import {
   getWaveHpMultiplier,
   getWaveScrapMultiplier,
   MAIN_TOWER_CONFIG,
+  MAIN_TOWER_MUZZLE_Y,
   MAIN_TOWER_X,
-  MAIN_TOWER_Y,
   MAX_TICK_DT_MS,
   TURRET_ARCHETYPES,
   TURRET_FIRE_CONE_RAD,
@@ -15,13 +15,13 @@ import {
 } from './config';
 import { computeWallDamageTaken } from './selectors';
 import type {
+  DeployedUnitEntity,
   EnemyEntity,
   EnemyType,
   GameEvent,
   GameState,
   ProjectileEntity,
   TurretPriority,
-  TurretSlotState,
 } from './types';
 
 function normalizeAngleDelta(deltaRad: number): number {
@@ -46,6 +46,30 @@ function rotateAngleToward(
     angleRad: currentRad + step,
     remainingDeltaAbs: absDelta - maxDeltaRad,
   };
+}
+
+function distPointToSegmentSq(
+  px: number,
+  py: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq <= 1e-6) {
+    const ex = px - x1;
+    const ey = py - y1;
+    return ex * ex + ey * ey;
+  }
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+  const cx = x1 + t * dx;
+  const cy = y1 + t * dy;
+  const ex = px - cx;
+  const ey = py - cy;
+  return ex * ex + ey * ey;
 }
 
 export function isEnemyInRange(
@@ -175,6 +199,23 @@ function computeMitigatedDamage(
   return Math.max(1, Math.round(rawDamage * (1 - effectiveArmor)));
 }
 
+function findBlockingDeployedUnit(
+  enemy: EnemyEntity,
+  units: readonly DeployedUnitEntity[],
+): DeployedUnitEntity | null {
+  for (let i = 0; i < units.length; i++) {
+    const unit = units[i]!;
+    if (unit.hp <= 0) continue;
+    const dx = enemy.x - unit.x;
+    const dy = enemy.y - unit.y;
+    const engageDist = enemy.radius + unit.radius + 10;
+    if (dx * dx + dy * dy <= engageDist * engageDist) {
+      return unit;
+    }
+  }
+  return null;
+}
+
 export function stepSimulation(
   initialState: GameState,
   rawDtMs: number,
@@ -187,12 +228,13 @@ export function stepSimulation(
   const dtMs = Math.min(rawDtMs, MAX_TICK_DT_MS) * initialState.speedMultiplier;
   const dtSec = dtMs / 1000;
 
-  const clonedSlots = [
-    { ...initialState.turretSlots[0] },
-    { ...initialState.turretSlots[1] },
-    { ...initialState.turretSlots[2] },
-    { ...initialState.turretSlots[3] },
-  ] as [TurretSlotState, TurretSlotState, TurretSlotState, TurretSlotState];
+  const clonedSlots = initialState.turretSlots.map((slot) => ({
+    ...slot,
+  })) as GameState['turretSlots'];
+
+  const clonedDrops = initialState.dropSlots.map((drop) => ({
+    ...drop,
+  })) as GameState['dropSlots'];
 
   const state: GameState = {
     ...initialState,
@@ -205,6 +247,8 @@ export function stepSimulation(
     },
     stats: { ...initialState.stats },
     turretSlots: clonedSlots,
+    dropSlots: clonedDrops,
+    deployedUnits: initialState.deployedUnits.map((u) => ({ ...u })),
     enemies: initialState.enemies.map((e) => ({ ...e })),
     projectiles: initialState.projectiles.map((p) => ({
       ...p,
@@ -214,12 +258,18 @@ export function stepSimulation(
 
   const events: GameEvent[] = [];
 
-  // 1. Passive Fabricator Wall Regeneration
+  // 1. Passive Fabricator Wall Regeneration & Orbital Drop Cooldowns
   if (state.wall.hpRegenPerSec > 0 && state.wall.hp < state.wall.maxHp) {
     state.wall.hp = Math.min(
       state.wall.maxHp,
       state.wall.hp + state.wall.hpRegenPerSec * dtSec,
     );
+  }
+  for (let d = 0; d < state.dropSlots.length; d++) {
+    const drop = state.dropSlots[d];
+    if (drop && drop.isUnlocked && drop.currentCooldownMs > 0) {
+      drop.currentCooldownMs = Math.max(0, drop.currentCooldownMs - dtMs);
+    }
   }
 
   // 2. Wave Spawner
@@ -237,12 +287,24 @@ export function stepSimulation(
     }
   }
 
-  // 3. Enemy Movement & Wall Attacks
+  // 3. Enemy Movement, Deployed-Unit Engagement & Wall Attacks
   for (let i = 0; i < state.enemies.length; i++) {
     const enemy = state.enemies[i];
     if (!enemy) continue;
-    const targetY = WALL_Y - enemy.radius;
 
+    // Check if blocked by a mid-field deployed Automaton unit
+    const blocker = findBlockingDeployedUnit(enemy, state.deployedUnits);
+    if (blocker) {
+      enemy.attackCooldownMs -= dtMs;
+      if (enemy.attackCooldownMs <= 0) {
+        enemy.attackCooldownMs += enemy.attackIntervalMs;
+        const unitDmg = Math.max(1, Math.round(enemy.damage * (1 - blocker.armor)));
+        blocker.hp = Math.max(0, blocker.hp - unitDmg);
+      }
+      continue;
+    }
+
+    const targetY = WALL_Y - enemy.radius;
     if (enemy.y < targetY) {
       enemy.y += enemy.speed * dtSec;
       if (enemy.y > targetY) enemy.y = targetY;
@@ -265,63 +327,67 @@ export function stepSimulation(
     }
   }
 
-  // 4. Central Automaton Grunt Auto-Fire
+  // 4. Central Automaton Grunt Auto-Fire (supports up to 40 shots/sec at Lv 100!)
   if (state.mainTower.currentCooldownMs > 0) {
-    state.mainTower.currentCooldownMs = Math.max(
-      0,
-      state.mainTower.currentCooldownMs - dtMs,
-    );
+    state.mainTower.currentCooldownMs -= dtMs;
   }
-  const shouldFireMain =
-    (state.aim.isAiming || state.aim.alwaysAutoFire) &&
-    state.mainTower.currentCooldownMs <= 0;
+  const wantsMainFire = state.aim.isAiming || state.aim.alwaysAutoFire;
+  if (wantsMainFire && state.mainTower.currentCooldownMs <= 0) {
+    // Allow multiple shots in a single fast 2x tick when cooldownMs < dtMs, capped to 4 bursts/tick
+    let burstsThisTick = 0;
+    while (state.mainTower.currentCooldownMs <= 0 && burstsThisTick < 4) {
+      state.mainTower.currentCooldownMs += state.mainTower.cooldownMs;
+      burstsThisTick += 1;
 
-  if (shouldFireMain) {
-    state.mainTower.currentCooldownMs = state.mainTower.cooldownMs;
-    const shotCount = state.mainTower.projectileCount;
-    const baseAngle = state.aim.aimAngleRad;
-    const spreadAngle = MAIN_TOWER_CONFIG.multiShotSpreadRad;
+      const shotCount = state.mainTower.projectileCount;
+      const baseAngle = state.aim.aimAngleRad;
+      const spreadAngle = MAIN_TOWER_CONFIG.multiShotSpreadRad;
 
-    for (let i = 0; i < shotCount; i++) {
-      const angleOffset = (i - (shotCount - 1) / 2) * spreadAngle;
-      const finalAngle = baseAngle + angleOffset;
-      const isCrit = rng() < state.mainTower.critChance;
-      const finalDmg = isCrit
-        ? state.mainTower.damage * MAIN_TOWER_CONFIG.critMultiplier
-        : state.mainTower.damage;
+      for (let i = 0; i < shotCount; i++) {
+        const angleOffset = (i - (shotCount - 1) / 2) * spreadAngle;
+        const finalAngle = baseAngle + angleOffset;
+        const isCrit = rng() < state.mainTower.critChance;
+        const finalDmg = isCrit
+          ? Math.round(state.mainTower.damage * state.mainTower.critMultiplier)
+          : state.mainTower.damage;
 
-      state.projectiles.push({
-        id: `p_${state.nextEntityId++}`,
-        x: MAIN_TOWER_X,
-        y: MAIN_TOWER_Y - 12,
-        vx: Math.cos(finalAngle) * state.mainTower.projectileSpeed,
-        vy: Math.sin(finalAngle) * state.mainTower.projectileSpeed,
-        radius: 4,
-        damage: finalDmg,
-        isCritical: isCrit,
-        pierceRemaining: state.mainTower.pierceCount,
-        hitEnemyIds: [],
-        source: 'main_tower',
-      });
-      events.push({
-        type: 'PROJECTILE_FIRED',
-        x: MAIN_TOWER_X,
-        y: MAIN_TOWER_Y - 12,
-        angleRad: finalAngle,
-        isMainTower: true,
-      });
-      state.stats.totalShotsFired += 1;
+        state.projectiles.push({
+          id: `p_${state.nextEntityId++}`,
+          x: MAIN_TOWER_X,
+          y: MAIN_TOWER_MUZZLE_Y,
+          prevX: MAIN_TOWER_X,
+          prevY: MAIN_TOWER_MUZZLE_Y,
+          vx: Math.cos(finalAngle) * state.mainTower.projectileSpeed,
+          vy: Math.sin(finalAngle) * state.mainTower.projectileSpeed,
+          radius: 4.5,
+          damage: finalDmg,
+          isCritical: isCrit,
+          pierceRemaining: state.mainTower.pierceCount,
+          hitEnemyIds: [],
+          source: 'main_tower',
+        });
+        events.push({
+          type: 'PROJECTILE_FIRED',
+          x: MAIN_TOWER_X,
+          y: MAIN_TOWER_MUZZLE_Y,
+          angleRad: finalAngle,
+          isMainTower: true,
+        });
+        state.stats.totalShotsFired += 1;
+      }
     }
+  } else if (!wantsMainFire && state.mainTower.currentCooldownMs < 0) {
+    state.mainTower.currentCooldownMs = 0;
   }
 
-  // 5. Specialized Automaton Units Targeting, Smooth Rotation & Firing
+  // 5. Specialized Wall Automaton Units (6 Slots) Targeting & Firing
   const maxTurnStep = TURRET_TURN_RATE_RAD_PER_SEC * dtSec;
   for (let s = 0; s < state.turretSlots.length; s++) {
     const slot = state.turretSlots[s];
     if (!slot || !slot.isUnlocked) continue;
 
     if (slot.currentCooldownMs > 0) {
-      slot.currentCooldownMs = Math.max(0, slot.currentCooldownMs - dtMs);
+      slot.currentCooldownMs -= dtMs;
     }
 
     const archetype = TURRET_ARCHETYPES[slot.slotIndex];
@@ -346,56 +412,185 @@ export function stepSimulation(
       const turned = rotateAngleToward(slot.angleRad, targetAngle, maxTurnStep);
       slot.angleRad = turned.angleRad;
 
-      if (
-        slot.currentCooldownMs <= 0 &&
-        turned.remainingDeltaAbs <= TURRET_FIRE_CONE_RAD
-      ) {
-        slot.currentCooldownMs = slot.cooldownMs;
-        const pSpeed = archetype.projectileSpeed;
-        const muzzleX = slot.x + Math.cos(slot.angleRad) * 14;
-        const muzzleY = slot.y + Math.sin(slot.angleRad) * 14;
+      if (turned.remainingDeltaAbs <= TURRET_FIRE_CONE_RAD) {
+        let turretBursts = 0;
+        while (slot.currentCooldownMs <= 0 && turretBursts < 3) {
+          slot.currentCooldownMs += slot.cooldownMs;
+          turretBursts += 1;
+          const pSpeed = archetype.projectileSpeed;
+          const muzzleX = slot.x + Math.cos(slot.angleRad) * 14;
+          const muzzleY = slot.y + Math.sin(slot.angleRad) * 14;
+
+          state.projectiles.push({
+            id: `p_${state.nextEntityId++}`,
+            x: muzzleX,
+            y: muzzleY,
+            prevX: slot.x,
+            prevY: slot.y,
+            vx: Math.cos(slot.angleRad) * pSpeed,
+            vy: Math.sin(slot.angleRad) * pSpeed,
+            radius: archetype.projectileRadius,
+            damage: slot.damage,
+            isCritical: false,
+            pierceRemaining: archetype.pierceCount,
+            hitEnemyIds: [],
+            splashRadius: slot.splashRadius > 0 ? slot.splashRadius : undefined,
+            armorPenetration:
+              archetype.armorPenetration > 0 ? archetype.armorPenetration : undefined,
+            source: 'turret',
+            sourceSlotIndex: slot.slotIndex,
+            sourceUnitType: slot.unitType,
+          });
+
+          events.push({
+            type: 'PROJECTILE_FIRED',
+            x: muzzleX,
+            y: muzzleY,
+            angleRad: slot.angleRad,
+            isMainTower: false,
+            unitType: slot.unitType,
+          });
+          state.stats.totalShotsFired += 1;
+        }
+      }
+    } else if (slot.currentCooldownMs < 0) {
+      slot.currentCooldownMs = 0;
+    }
+  }
+
+  // 6. Deployed Mid-Field Orbital Drop Units (Juggernaut, Tank, Factory Strider, Drones)
+  const newlyFabricated: DeployedUnitEntity[] = [];
+  const activeDronesCount = state.deployedUnits.filter(
+    (u) => u.unitType === 'strider_drone' && u.hp > 0,
+  ).length;
+  let dronesSpawnedThisTick = 0;
+
+  for (let u = 0; u < state.deployedUnits.length; u++) {
+    const unit = state.deployedUnits[u]!;
+    unit.lifetimeRemainingMs -= dtMs;
+    if (unit.hp <= 0 || unit.lifetimeRemainingMs <= 0) {
+      events.push({
+        type: 'DEPLOYED_UNIT_DESTROYED',
+        unitType: unit.unitType,
+        x: unit.x,
+        y: unit.y,
+      });
+      continue;
+    }
+
+    if (unit.currentCooldownMs > 0) {
+      unit.currentCooldownMs -= dtMs;
+    }
+
+    // Factory Strider periodically fabricates autonomous Strider Drones
+    if (unit.unitType === 'factory_strider') {
+      unit.spawnTimerMs -= dtMs;
+      if (unit.spawnTimerMs <= 0 && activeDronesCount + dronesSpawnedThisTick < 4) {
+        unit.spawnTimerMs = 5200;
+        dronesSpawnedThisTick += 1;
+        const offsetX = (rng() > 0.5 ? 1 : -1) * (32 + rng() * 26);
+        const droneX = Math.max(30, Math.min(ARENA_WIDTH - 30, unit.x + offsetX));
+        const droneY = Math.min(WALL_Y - 40, unit.y + 24);
+        newlyFabricated.push({
+          id: `d_${state.nextEntityId++}`,
+          unitType: 'strider_drone',
+          x: droneX,
+          y: droneY,
+          radius: 10,
+          hp: Math.round(unit.maxHp * 0.14),
+          maxHp: Math.round(unit.maxHp * 0.14),
+          armor: 0.15,
+          damage: Math.max(12, Math.round(unit.damage * 0.28)),
+          range: 180,
+          cooldownMs: 320,
+          currentCooldownMs: 150,
+          splashRadius: 0,
+          armorPenetration: 0.2,
+          projectileSpeed: 640,
+          angleRad: -Math.PI / 2,
+          targetId: null,
+          spawnTimerMs: 0,
+          lifetimeRemainingMs: 16000,
+          maxLifetimeMs: 16000,
+        });
+      }
+    }
+
+    // Acquire closest enemy within range (prefers nearest enemy to the unit)
+    let target: EnemyEntity | null = null;
+    let bestDistSq = unit.range * unit.range;
+    for (let eIdx = 0; eIdx < state.enemies.length; eIdx++) {
+      const candidate = state.enemies[eIdx]!;
+      if (candidate.hp <= 0) continue;
+      const dx = candidate.x - unit.x;
+      const dy = candidate.y - unit.y;
+      const dSq = dx * dx + dy * dy;
+      if (dSq <= bestDistSq) {
+        bestDistSq = dSq;
+        target = candidate;
+      }
+    }
+
+    if (target) {
+      unit.targetId = target.id;
+      const targetAngle = Math.atan2(target.y - unit.y, target.x - unit.x);
+      unit.angleRad = rotateAngleToward(unit.angleRad, targetAngle, maxTurnStep).angleRad;
+
+      if (unit.currentCooldownMs <= 0) {
+        unit.currentCooldownMs = unit.cooldownMs;
+        const muzzleX = unit.x + Math.cos(unit.angleRad) * (unit.radius + 4);
+        const muzzleY = unit.y + Math.sin(unit.angleRad) * (unit.radius + 4);
 
         state.projectiles.push({
           id: `p_${state.nextEntityId++}`,
           x: muzzleX,
           y: muzzleY,
-          vx: Math.cos(slot.angleRad) * pSpeed,
-          vy: Math.sin(slot.angleRad) * pSpeed,
-          radius: archetype.projectileRadius,
-          damage: slot.damage,
+          prevX: unit.x,
+          prevY: unit.y,
+          vx: Math.cos(unit.angleRad) * unit.projectileSpeed,
+          vy: Math.sin(unit.angleRad) * unit.projectileSpeed,
+          radius: unit.splashRadius > 0 ? 5.5 : 3.5,
+          damage: unit.damage,
           isCritical: false,
-          pierceRemaining: archetype.pierceCount,
+          pierceRemaining: unit.unitType === 'annihilator_tank' ? 1 : 0,
           hitEnemyIds: [],
-          splashRadius: slot.splashRadius > 0 ? slot.splashRadius : undefined,
+          splashRadius: unit.splashRadius > 0 ? unit.splashRadius : undefined,
           armorPenetration:
-            archetype.armorPenetration > 0 ? archetype.armorPenetration : undefined,
-          source: 'turret',
-          sourceSlotIndex: slot.slotIndex,
-          sourceUnitType: slot.unitType,
+            unit.armorPenetration > 0 ? unit.armorPenetration : undefined,
+          source: 'drop_unit',
+          sourceDropType: unit.unitType,
         });
-
         events.push({
           type: 'PROJECTILE_FIRED',
           x: muzzleX,
           y: muzzleY,
-          angleRad: slot.angleRad,
+          angleRad: unit.angleRad,
           isMainTower: false,
-          unitType: slot.unitType,
+          dropType: unit.unitType,
         });
         state.stats.totalShotsFired += 1;
       }
+    } else if (unit.currentCooldownMs < 0) {
+      unit.currentCooldownMs = 0;
     }
   }
 
-  // 6. Projectile Flight, Direct Hit & AoE Splash Resolution
+  state.deployedUnits = [
+    ...state.deployedUnits.filter((u) => u.hp > 0 && u.lifetimeRemainingMs > 0),
+    ...newlyFabricated,
+  ];
+
+  // 7. Projectile Flight, Swept Segment-Circle Direct Hit & AoE Splash Resolution
   const liveProjectiles: ProjectileEntity[] = [];
   for (let pIdx = 0; pIdx < state.projectiles.length; pIdx++) {
     const p = state.projectiles[pIdx];
     if (!p) continue;
+    p.prevX = p.x;
+    p.prevY = p.y;
     p.x += p.vx * dtSec;
     p.y += p.vy * dtSec;
 
-    if (p.x < -16 || p.x > ARENA_WIDTH + 16 || p.y < -40 || p.y > WALL_Y + 16) {
+    if (p.x < -24 || p.x > ARENA_WIDTH + 24 || p.y < -48 || p.y > WALL_Y + 60) {
       continue;
     }
 
@@ -405,24 +600,34 @@ export function stepSimulation(
       if (!enemy || enemy.hp <= 0) continue;
       if (p.hitEnemyIds.includes(enemy.id)) continue;
 
-      const dx = p.x - enemy.x;
-      const dy = p.y - enemy.y;
       const hitRadius = p.radius + enemy.radius;
-      if (dx * dx + dy * dy <= hitRadius * hitRadius) {
+      const distSq = distPointToSegmentSq(
+        enemy.x,
+        enemy.y,
+        p.prevX,
+        p.prevY,
+        p.x,
+        p.y,
+      );
+      if (distSq <= hitRadius * hitRadius) {
         if (p.splashRadius !== undefined && p.splashRadius > 0) {
           events.push({
             type: 'SPLASH_DETONATED',
-            x: p.x,
-            y: p.y,
+            x: enemy.x,
+            y: enemy.y,
             radius: p.splashRadius,
-            unitType: p.sourceUnitType ?? 'grenadier',
+            unitType:
+              p.sourceUnitType ??
+              (p.sourceDropType && p.sourceDropType !== 'strider_drone'
+                ? p.sourceDropType
+                : 'grenadier'),
           });
 
           for (let sIdx = 0; sIdx < state.enemies.length; sIdx++) {
             const splashTarget = state.enemies[sIdx];
             if (!splashTarget || splashTarget.hp <= 0) continue;
-            const sdx = p.x - splashTarget.x;
-            const sdy = p.y - splashTarget.y;
+            const sdx = enemy.x - splashTarget.x;
+            const sdy = enemy.y - splashTarget.y;
             const effectiveRadius = p.splashRadius + splashTarget.radius;
             if (sdx * sdx + sdy * sdy <= effectiveRadius * effectiveRadius) {
               const splashDmg = computeMitigatedDamage(
@@ -487,7 +692,7 @@ export function stepSimulation(
   state.projectiles = liveProjectiles;
   state.enemies = state.enemies.filter((e) => e.hp > 0);
 
-  // 7. Wave Victory / Stage Completion Check
+  // 8. Wave Victory / Stage Completion Check
   if (
     state.wave.spawnQueue.length === 0 &&
     state.enemies.length === 0 &&

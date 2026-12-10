@@ -10,8 +10,9 @@ import {
   importProgressJson,
   isUsingMemoryFallback,
   loadMigratedProgress,
-  saveProgressDebounced,
+  loadMigratedProgressSync,
   saveProgressNow,
+  saveProgressSyncMirror,
 } from '../../persistence/saveAdapter';
 import {
   CanvasRenderer,
@@ -26,8 +27,32 @@ const PERSISTING_ACTIONS = new Set<GameAction['type']>([
   'UPGRADE_TURRET',
   'SET_TURRET_PRIORITY',
   'UPGRADE_WALL',
+  'UNLOCK_DROP',
+  'UPGRADE_DROP',
   'TOGGLE_AUTO_FIRE',
+  'ADVANCE_WAVE',
 ]);
+
+function bootInitialState(): {
+  state: GameState;
+  soundMuted: boolean;
+  savedAt: number;
+} {
+  const syncSaved = loadMigratedProgressSync();
+  if (!syncSaved) {
+    return { state: createInitialState(), soundMuted: false, savedAt: 0 };
+  }
+  const { state } = reduceWithEvents(createInitialState(), {
+    type: 'HYDRATE_SAVE',
+    payload: { progress: syncSaved },
+  });
+  soundFX.setMuted(syncSaved.settings.soundMuted);
+  return {
+    state,
+    soundMuted: syncSaved.settings.soundMuted,
+    savedAt: syncSaved.lastSavedAt,
+  };
+}
 
 export interface UseGameLoopResult {
   canvasRef: React.RefObject<HTMLCanvasElement>;
@@ -50,8 +75,16 @@ export function useGameLoop(): UseGameLoopResult {
     rendererRef.current = new CanvasRenderer();
   }
 
-  const stateRef = useRef<GameState>(createInitialState());
-  const soundMutedRef = useRef<boolean>(false);
+  const bootRef = useRef<ReturnType<typeof bootInitialState> | null>(null);
+  if (!bootRef.current) {
+    bootRef.current = bootInitialState();
+  }
+
+  const stateRef = useRef<GameState>(bootRef.current.state);
+  const soundMutedRef = useRef<boolean>(bootRef.current.soundMuted);
+  const hydratedSavedAtRef = useRef<number>(bootRef.current.savedAt);
+  const userMutatedRef = useRef<boolean>(false);
+
   const transformRef = useRef<CanvasViewportTransform>({
     cssWidth: 400,
     cssHeight: 720,
@@ -62,7 +95,7 @@ export function useGameLoop(): UseGameLoopResult {
   });
 
   const [uiState, setUiState] = useState<GameState>(() => stateRef.current);
-  const [soundMuted, setSoundMuted] = useState<boolean>(false);
+  const [soundMuted, setSoundMuted] = useState<boolean>(() => soundMutedRef.current);
   const [storageFallback, setStorageFallback] = useState<boolean>(false);
   const [waveBanner, setWaveBanner] = useState<string | null>(null);
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -78,24 +111,23 @@ export function useGameLoop(): UseGameLoopResult {
     }, durationMs);
   }, []);
 
-  const persistCurrentState = useCallback((immediate: boolean) => {
+  const persistCurrentState = useCallback(() => {
+    const now = Date.now();
+    hydratedSavedAtRef.current = now;
     const snapshot = extractPersistedProgress(
       stateRef.current,
       soundMutedRef.current,
-      Date.now(),
+      now,
     );
-    if (immediate) {
-      void saveProgressNow(snapshot).then(() => {
-        setStorageFallback(isUsingMemoryFallback());
-      });
-    } else {
-      saveProgressDebounced(snapshot, 180);
+    // Synchronous mirror + immediate IndexedDB write guarantees permanent upgrades never vanish
+    void saveProgressNow(snapshot).then(() => {
       setStorageFallback(isUsingMemoryFallback());
-    }
+    });
   }, []);
 
   const dispatch = useCallback(
     (action: GameAction) => {
+      userMutatedRef.current = true;
       const prevState = stateRef.current;
       const { state: nextState, events } = reduceWithEvents(prevState, action);
       stateRef.current = nextState;
@@ -120,7 +152,7 @@ export function useGameLoop(): UseGameLoopResult {
       }
 
       if (PERSISTING_ACTIONS.has(action.type) && nextState !== prevState) {
-        persistCurrentState(false);
+        persistCurrentState();
       }
 
       setUiState(nextState);
@@ -129,11 +161,12 @@ export function useGameLoop(): UseGameLoopResult {
   );
 
   const toggleMute = useCallback(() => {
+    userMutatedRef.current = true;
     const nextMuted = !soundMutedRef.current;
     soundMutedRef.current = nextMuted;
     soundFX.setMuted(nextMuted);
     setSoundMuted(nextMuted);
-    persistCurrentState(false);
+    persistCurrentState();
   }, [persistCurrentState]);
 
   const exportSave = useCallback(() => {
@@ -145,45 +178,49 @@ export function useGameLoop(): UseGameLoopResult {
     return exportProgressJson(progress);
   }, []);
 
-  const importSave = useCallback(
-    (json: string): boolean => {
-      const imported: PersistedProgress | null = importProgressJson(json);
-      if (!imported) return false;
-      soundMutedRef.current = imported.settings.soundMuted;
-      soundFX.setMuted(imported.settings.soundMuted);
-      setSoundMuted(imported.settings.soundMuted);
-      const { state: hydrated } = reduceWithEvents(stateRef.current, {
-        type: 'HYDRATE_SAVE',
-        payload: { progress: imported },
-      });
-      stateRef.current = hydrated;
-      rendererRef.current?.clearEffects();
-      setUiState(hydrated);
-      void saveProgressNow(imported).then(() => {
-        setStorageFallback(isUsingMemoryFallback());
-      });
-      return true;
-    },
-    [],
-  );
+  const importSave = useCallback((json: string): boolean => {
+    const imported: PersistedProgress | null = importProgressJson(json);
+    if (!imported) return false;
+    userMutatedRef.current = true;
+    soundMutedRef.current = imported.settings.soundMuted;
+    soundFX.setMuted(imported.settings.soundMuted);
+    setSoundMuted(imported.settings.soundMuted);
+    const { state: hydrated } = reduceWithEvents(stateRef.current, {
+      type: 'HYDRATE_SAVE',
+      payload: { progress: imported },
+    });
+    stateRef.current = hydrated;
+    hydratedSavedAtRef.current = imported.lastSavedAt;
+    rendererRef.current?.clearEffects();
+    setUiState(hydrated);
+    void saveProgressNow(imported).then(() => {
+      setStorageFallback(isUsingMemoryFallback());
+    });
+    return true;
+  }, []);
 
   const resetSave = useCallback(async () => {
+    userMutatedRef.current = true;
     await clearSavedProgress();
     const { state: fresh } = reduceWithEvents(stateRef.current, { type: 'RESET_SAVE' });
     stateRef.current = fresh;
+    hydratedSavedAtRef.current = 0;
     rendererRef.current?.clearEffects();
     setUiState(fresh);
     setStorageFallback(isUsingMemoryFallback());
   }, []);
 
-  // Hydrate persisted progress on mount
+  // Reconcile with IndexedDB on mount ONLY if IDB has a strictly newer save and user hasn't acted
   useEffect(() => {
     let active = true;
     void loadMigratedProgress().then((saved) => {
       if (!active) return;
       setStorageFallback(isUsingMemoryFallback());
       if (!saved) return;
+      if (userMutatedRef.current) return;
+      if (saved.lastSavedAt <= hydratedSavedAtRef.current) return;
 
+      hydratedSavedAtRef.current = saved.lastSavedAt;
       soundMutedRef.current = saved.settings.soundMuted;
       soundFX.setMuted(saved.settings.soundMuted);
       setSoundMuted(saved.settings.soundMuted);
@@ -200,16 +237,33 @@ export function useGameLoop(): UseGameLoopResult {
     };
   }, []);
 
-  // Auto-pause on tab switch or app backgrounding
+  // Auto-pause + flush synchronous save mirror on backgrounding, tab switch, or page exit
   useEffect(() => {
+    const flushSync = () => {
+      const snapshot = extractPersistedProgress(
+        stateRef.current,
+        soundMutedRef.current,
+        Date.now(),
+      );
+      saveProgressSyncMirror(snapshot);
+    };
+
     const onVisibilityChange = () => {
-      if (document.hidden && stateRef.current.phase === 'playing') {
-        dispatch({ type: 'SET_PAUSED', payload: { paused: true } });
+      if (document.hidden) {
+        flushSync();
+        if (stateRef.current.phase === 'playing') {
+          dispatch({ type: 'SET_PAUSED', payload: { paused: true } });
+        }
       }
     };
+
     document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', flushSync);
+    window.addEventListener('beforeunload', flushSync);
     return () => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', flushSync);
+      window.removeEventListener('beforeunload', flushSync);
     };
   }, [dispatch]);
 
@@ -247,7 +301,7 @@ export function useGameLoop(): UseGameLoopResult {
     };
   }, []);
 
-  // Primary 60fps RAF loop with 12Hz throttled React HUD updates
+  // Primary 60fps RAF loop with ~12.5Hz throttled React HUD updates
   useEffect(() => {
     let rafId = 0;
     let lastFrameMs = performance.now();
@@ -268,12 +322,11 @@ export function useGameLoop(): UseGameLoopResult {
           renderer?.ingestEvents(events);
           soundFX.handleEvents(events);
 
-          // Persist ONLY on discrete wave completion/failure events
           const shouldPersist = events.some(
             (ev) => ev.type === 'WAVE_CLEARED' || ev.type === 'WAVE_FAILED',
           );
           if (shouldPersist) {
-            persistCurrentState(true);
+            persistCurrentState();
             setUiState(nextState);
             lastUiSyncMs = nowMs;
           }

@@ -1,6 +1,6 @@
 import { useCallback, useRef } from 'react';
 import { soundFX } from '../../audio/soundFX';
-import { MAIN_TOWER_X, MAIN_TOWER_Y } from '../../engine/config';
+import { MAIN_TOWER_MUZZLE_Y, MAIN_TOWER_X } from '../../engine/config';
 import type { GameAction } from '../../engine/types';
 import type { CanvasViewportTransform } from '../../renderer/canvasRenderer';
 
@@ -30,7 +30,7 @@ export function usePointerAim({
       const logicalX = (e.clientX - rect.left - offsetX) / scale;
       const logicalY = (e.clientY - rect.top - offsetY) / scale;
 
-      return Math.atan2(logicalY - (MAIN_TOWER_Y - 12), logicalX - MAIN_TOWER_X);
+      return Math.atan2(logicalY - MAIN_TOWER_MUZZLE_Y, logicalX - MAIN_TOWER_X);
     },
     [canvasRef, transformRef],
   );

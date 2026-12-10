@@ -1,11 +1,13 @@
 import {
   ARENA_HEIGHT,
   ARENA_WIDTH,
+  MAIN_TOWER_MUZZLE_Y,
   MAIN_TOWER_X,
   MAIN_TOWER_Y,
   WALL_Y,
 } from '../engine/config';
 import type {
+  DeployedUnitEntity,
   EnemyEntity,
   GameEvent,
   GameState,
@@ -61,12 +63,10 @@ export class CanvasRenderer {
   ): void {
     const { cssWidth, cssHeight, scale, offsetX, offsetY, dpr } = transform;
 
-    // Clear full backing buffer
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = '#090F1E';
     ctx.fillRect(0, 0, cssWidth, cssHeight);
 
-    // Apply arena transform + decaying screen shake
     const shake = this.particles.getScreenShakeIntensity();
     const shakeX = shake > 0.1 ? (Math.random() - 0.5) * shake : 0;
     const shakeY = shake > 0.1 ? (Math.random() - 0.5) * shake : 0;
@@ -75,7 +75,6 @@ export class CanvasRenderer {
     ctx.translate(offsetX + shakeX * scale, offsetY + shakeY * scale);
     ctx.scale(scale, scale);
 
-    // Clip cleanly to the logical 400x720 arena
     ctx.beginPath();
     ctx.rect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
     ctx.clip();
@@ -92,10 +91,18 @@ export class CanvasRenderer {
       this.drawTurretRangeRings(ctx, state);
     }
 
-    // 4. Aim ballistic reticle line
+    // 4. Aim ballistic reticle line from bunker muzzle (covers full wall face!)
     this.drawAimReticle(ctx, state);
 
-    // 5. Enemies
+    // 5. Deployed mid-field Orbital Drop units
+    for (let i = 0; i < state.deployedUnits.length; i++) {
+      const unit = state.deployedUnits[i];
+      if (unit) {
+        this.drawDeployedUnit(ctx, unit);
+      }
+    }
+
+    // 6. Enemies
     for (let i = 0; i < state.enemies.length; i++) {
       const enemy = state.enemies[i];
       if (enemy) {
@@ -103,7 +110,7 @@ export class CanvasRenderer {
       }
     }
 
-    // 6. Projectiles
+    // 7. Projectiles
     for (let i = 0; i < state.projectiles.length; i++) {
       const proj = state.projectiles[i];
       if (proj) {
@@ -111,7 +118,7 @@ export class CanvasRenderer {
       }
     }
 
-    // 7. Four Specialized Automaton Unit Slots
+    // 8. Six Specialized Automaton Wall Unit Slots
     for (let i = 0; i < state.turretSlots.length; i++) {
       const slot = state.turretSlots[i];
       if (slot) {
@@ -119,10 +126,10 @@ export class CanvasRenderer {
       }
     }
 
-    // 8. Central Automaton Grunt
+    // 9. Central Automaton Grunt Bunker
     this.drawMainTower(ctx, state);
 
-    // 9. Object-pooled particles, shockwaves, and floating numbers
+    // 10. Object-pooled particles, drop beams, shockwaves, and floating numbers
     this.particles.render(ctx);
 
     ctx.restore();
@@ -150,10 +157,9 @@ export class CanvasRenderer {
       return surface;
     }
 
-    // Battlefield dark slate gradient
     const bgGrad = bctx.createLinearGradient(0, 0, 0, ARENA_HEIGHT);
     bgGrad.addColorStop(0, '#0B1324');
-    bgGrad.addColorStop(0.75, '#0F172A');
+    bgGrad.addColorStop(0.76, '#0F172A');
     bgGrad.addColorStop(1, '#131C2E');
     bctx.fillStyle = bgGrad;
     bctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
@@ -174,12 +180,18 @@ export class CanvasRenderer {
       bctx.stroke();
     }
 
-    // Range reference arcs from Central Grunt
+    // Mid-field Orbital Drop zone marker
+    bctx.strokeStyle = 'rgba(239, 68, 68, 0.08)';
+    bctx.setLineDash([6, 6]);
+    bctx.strokeRect(36, 260, ARENA_WIDTH - 72, 170);
+    bctx.setLineDash([]);
+
+    // Range reference arcs from Central Grunt Bunker
     bctx.strokeStyle = 'rgba(239, 68, 68, 0.07)';
     bctx.setLineDash([4, 6]);
-    for (const r of [160, 300, 440]) {
+    for (const r of [190, 340, 490]) {
       bctx.beginPath();
-      bctx.arc(MAIN_TOWER_X, MAIN_TOWER_Y, r, Math.PI, Math.PI * 2);
+      bctx.arc(MAIN_TOWER_X, MAIN_TOWER_MUZZLE_Y, r, Math.PI, Math.PI * 2);
       bctx.stroke();
     }
     bctx.setLineDash([]);
@@ -193,7 +205,7 @@ export class CanvasRenderer {
     bctx.lineTo(ARENA_WIDTH, 16);
     bctx.stroke();
 
-    // Fabricator Wall fortification body (y = 620..720)
+    // Fabricator Wall fortification body (y = 608..720)
     const wallGrad = bctx.createLinearGradient(0, WALL_Y, 0, ARENA_HEIGHT);
     wallGrad.addColorStop(0, '#334155');
     wallGrad.addColorStop(0.25, '#1E293B');
@@ -201,11 +213,11 @@ export class CanvasRenderer {
     bctx.fillStyle = wallGrad;
     bctx.fillRect(0, WALL_Y, ARENA_WIDTH, ARENA_HEIGHT - WALL_Y);
 
-    // Armored wall top battlement lip
+    // Armored wall front battlement lip
     bctx.fillStyle = '#475569';
-    bctx.fillRect(0, WALL_Y - 5, ARENA_WIDTH, 9);
+    bctx.fillRect(0, WALL_Y - 4, ARENA_WIDTH, 8);
 
-    // Hazard chevron / armor seam plates along the wall
+    // Wall armor seam plates
     bctx.strokeStyle = '#0F172A';
     bctx.lineWidth = 2;
     for (let x = 20; x < ARENA_WIDTH; x += 40) {
@@ -215,19 +227,19 @@ export class CanvasRenderer {
       bctx.stroke();
     }
 
-    // Automaton industrial conduit lines behind the wall
-    bctx.strokeStyle = 'rgba(239, 68, 68, 0.25)';
+    // Elevated central bunker pad behind the wall
+    bctx.fillStyle = '#0F172A';
+    bctx.strokeStyle = '#475569';
     bctx.lineWidth = 2;
     bctx.beginPath();
-    bctx.moveTo(20, WALL_Y + 44);
-    bctx.lineTo(ARENA_WIDTH - 20, WALL_Y + 44);
+    bctx.roundRect(MAIN_TOWER_X - 30, WALL_Y + 12, 60, 62, 8);
+    bctx.fill();
     bctx.stroke();
 
-    // Subtle collective floor emblem below main tower
-    bctx.fillStyle = 'rgba(148, 163, 184, 0.12)';
-    bctx.font = '700 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+    bctx.fillStyle = 'rgba(148, 163, 184, 0.14)';
+    bctx.font = '700 8.5px ui-monospace, SFMono-Regular, Menlo, monospace';
     bctx.textAlign = 'center';
-    bctx.fillText('AUTOMATON COLLECTIVE // FABRICATOR SECTOR 09', ARENA_WIDTH / 2, WALL_Y + 78);
+    bctx.fillText('AUTOMATON COLLECTIVE // SECTOR 09', ARENA_WIDTH / 2, ARENA_HEIGHT - 14);
 
     this.staticBackdrop = surface;
     return surface;
@@ -238,7 +250,6 @@ export class CanvasRenderer {
     const statusColor =
       hpRatio > 0.5 ? '#EF4444' : hpRatio > 0.25 ? '#F59E0B' : '#FF2E4C';
 
-    // Glowing wall energy seam
     ctx.save();
     ctx.strokeStyle = statusColor;
     ctx.globalAlpha = 0.55 + Math.sin(this.animTimeSec * 4) * 0.15;
@@ -248,11 +259,10 @@ export class CanvasRenderer {
     ctx.lineTo(ARENA_WIDTH, WALL_Y - 4);
     ctx.stroke();
 
-    // Damage impact flash
     const flash = this.particles.getWallFlashIntensity();
     if (flash > 0.01) {
       ctx.fillStyle = `rgba(239, 68, 68, ${flash * 0.42})`;
-      ctx.fillRect(0, WALL_Y - 10, ARENA_WIDTH, 32);
+      ctx.fillRect(0, WALL_Y - 10, ARENA_WIDTH, 28);
     }
     ctx.restore();
   }
@@ -264,7 +274,7 @@ export class CanvasRenderer {
     for (let i = 0; i < state.turretSlots.length; i++) {
       const slot = state.turretSlots[i];
       if (!slot || !slot.isUnlocked) continue;
-      ctx.strokeStyle = 'rgba(248, 113, 113, 0.16)';
+      ctx.strokeStyle = 'rgba(248, 113, 113, 0.14)';
       ctx.beginPath();
       ctx.arc(slot.x, slot.y, slot.range, Math.PI, Math.PI * 2);
       ctx.stroke();
@@ -274,11 +284,10 @@ export class CanvasRenderer {
 
   private drawAimReticle(ctx: CanvasRenderingContext2D, state: GameState): void {
     const originX = MAIN_TOWER_X;
-    const originY = MAIN_TOWER_Y - 12;
+    const originY = MAIN_TOWER_MUZZLE_Y;
     const dirX = Math.cos(state.aim.aimAngleRad);
     const dirY = Math.sin(state.aim.aimAngleRad);
 
-    // Raycast distance to arena boundary
     let maxDist = 800;
     if (dirX > 0.0001) {
       maxDist = Math.min(maxDist, (ARENA_WIDTH - originX) / dirX);
@@ -289,7 +298,6 @@ export class CanvasRenderer {
       maxDist = Math.min(maxDist, -originY / dirY);
     }
 
-    // Raycast against nearest intersected enemy
     let hitEnemy = false;
     for (let i = 0; i < state.enemies.length; i++) {
       const e = state.enemies[i];
@@ -299,7 +307,7 @@ export class CanvasRenderer {
       const proj = toEx * dirX + toEy * dirY;
       if (proj <= 0 || proj >= maxDist) continue;
       const perpSq = toEx * toEx + toEy * toEy - proj * proj;
-      const hitR = e.radius + 4;
+      const hitR = e.radius + 4.5;
       if (perpSq <= hitR * hitR) {
         const hitDist = Math.max(0, proj - Math.sqrt(Math.max(0, hitR * hitR - perpSq)));
         if (hitDist < maxDist) {
@@ -315,20 +323,19 @@ export class CanvasRenderer {
 
     ctx.save();
     ctx.strokeStyle = activeAim
-      ? 'rgba(255, 46, 76, 0.55)'
+      ? 'rgba(255, 46, 76, 0.58)'
       : 'rgba(239, 68, 68, 0.25)';
     ctx.lineWidth = activeAim ? 1.6 : 1.1;
     ctx.setLineDash([5, 6]);
-    ctx.lineDashOffset = -this.animTimeSec * 45;
+    ctx.lineDashOffset = -this.animTimeSec * 48;
     ctx.beginPath();
-    ctx.moveTo(originX + dirX * 18, originY + dirY * 18);
+    ctx.moveTo(originX + dirX * 16, originY + dirY * 16);
     ctx.lineTo(endX, endY);
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Target reticle pip
     ctx.strokeStyle = hitEnemy ? '#FACC15' : '#FF2E4C';
-    ctx.globalAlpha = activeAim ? 0.9 : 0.45;
+    ctx.globalAlpha = activeAim ? 0.92 : 0.45;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.arc(endX, endY, hitEnemy ? 7 : 4.5, 0, Math.PI * 2);
@@ -343,59 +350,55 @@ export class CanvasRenderer {
     ctx.save();
     ctx.translate(x, y);
 
-    // Fortified mounting pedestal
+    // Fortified bunker pedestal
     ctx.fillStyle = '#1E293B';
     ctx.strokeStyle = '#64748B';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(0, 0, 22, Math.PI, Math.PI * 2);
-    ctx.lineTo(22, 16);
-    ctx.lineTo(-22, 16);
+    ctx.arc(0, 0, 21, Math.PI, Math.PI * 2);
+    ctx.lineTo(21, 14);
+    ctx.lineTo(-21, 14);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    // Rotating laser blaster mount
+    // Rotating laser blaster mount at MAIN_TOWER_MUZZLE_Y (y - 12)
     ctx.save();
-    ctx.translate(0, -12);
+    ctx.translate(0, MAIN_TOWER_MUZZLE_Y - MAIN_TOWER_Y);
     ctx.rotate(state.aim.aimAngleRad);
 
-    // Blaster barrel assembly
     ctx.fillStyle = '#475569';
     ctx.fillRect(0, -4.5, 22, 9);
     ctx.fillStyle = '#94A3B8';
     ctx.fillRect(4, -2, 18, 4);
-    // Glowing red emitter tip
     ctx.fillStyle = '#FF2E4C';
     ctx.fillRect(20, -3, 5, 6);
     ctx.restore();
 
-    // Automaton Grunt armored torso & skull visor
+    // Automaton Grunt torso & visor
     ctx.fillStyle = '#334155';
     ctx.strokeStyle = '#94A3B8';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(-13, 6);
-    ctx.lineTo(-16, -8);
-    ctx.lineTo(-9, -18);
-    ctx.lineTo(9, -18);
-    ctx.lineTo(16, -8);
-    ctx.lineTo(13, 6);
+    ctx.moveTo(-13, 5);
+    ctx.lineTo(-15, -8);
+    ctx.lineTo(-9, -17);
+    ctx.lineTo(9, -17);
+    ctx.lineTo(15, -8);
+    ctx.lineTo(13, 5);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    // Glowing crimson Automaton eyes
     ctx.fillStyle = '#FF2E4C';
     ctx.fillRect(-6, -12, 4, 3);
     ctx.fillRect(2, -12, 4, 3);
 
-    // Active firing indicator ring
     if (state.aim.isAiming || state.aim.alwaysAutoFire) {
       ctx.strokeStyle = 'rgba(255, 46, 76, 0.55)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.arc(0, -6, 21, 0, Math.PI * 2);
+      ctx.arc(0, -6, 20, 0, Math.PI * 2);
       ctx.stroke();
     }
 
@@ -407,19 +410,18 @@ export class CanvasRenderer {
     ctx.translate(slot.x, slot.y);
 
     if (!slot.isUnlocked) {
-      // Locked slot mounting pad
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
       ctx.strokeStyle = 'rgba(100, 116, 139, 0.45)';
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([4, 3]);
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([3, 3]);
       ctx.beginPath();
-      ctx.arc(0, 0, 15, 0, Math.PI * 2);
+      ctx.arc(0, 0, 13.5, 0, Math.PI * 2);
       ctx.stroke();
       ctx.fill();
       ctx.setLineDash([]);
 
       ctx.fillStyle = '#64748B';
-      ctx.font = '700 8px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.font = '700 7.5px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(`S0${slot.slotIndex + 1}`, 0, 0);
@@ -427,92 +429,261 @@ export class CanvasRenderer {
       return;
     }
 
-    // Unlocked base pad
+    // Unlocked wall turret pad
     ctx.fillStyle = '#1E293B';
     ctx.strokeStyle = '#64748B';
-    ctx.lineWidth = 1.8;
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.arc(0, 0, 16, 0, Math.PI * 2);
+    ctx.arc(0, 0, 14.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    // Rotating unit head / weapon assembly
     ctx.save();
     ctx.rotate(slot.angleRad);
 
     switch (slot.unitType) {
-      case 'grenadier': {
-        // Wide mortar tube with amber plasma core
+      case 'scout_marauder': {
         ctx.fillStyle = '#475569';
-        ctx.fillRect(-6, -8, 16, 16);
-        ctx.fillStyle = '#334155';
-        ctx.fillRect(6, -6, 12, 12);
-        ctx.fillStyle = '#F97316';
-        ctx.fillRect(14, -4, 5, 8);
+        ctx.fillRect(-5, -6, 11, 12);
+        ctx.fillStyle = '#94A3B8';
+        ctx.fillRect(4, -4, 13, 2.5);
+        ctx.fillRect(4, 1.5, 13, 2.5);
         ctx.fillStyle = '#FF2E4C';
-        ctx.fillRect(-2, -3, 4, 6);
+        ctx.fillRect(15, -4, 3, 2.5);
+        ctx.fillRect(15, 1.5, 3, 2.5);
+        break;
+      }
+      case 'grenadier': {
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(-5, -7, 14, 14);
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(5, -5.5, 11, 11);
+        ctx.fillStyle = '#F97316';
+        ctx.fillRect(13, -3.5, 4.5, 7);
+        ctx.fillStyle = '#FF2E4C';
+        ctx.fillRect(-2, -2.5, 3.5, 5);
         break;
       }
       case 'heavy_devastator': {
-        // Twin parallel rapid-fire laser barrels
         ctx.fillStyle = '#475569';
-        ctx.fillRect(-7, -9, 14, 18);
+        ctx.fillRect(-6, -8, 13, 16);
         ctx.fillStyle = '#94A3B8';
-        ctx.fillRect(5, -7, 15, 4);
-        ctx.fillRect(5, 3, 15, 4);
+        ctx.fillRect(5, -6.5, 14, 3.5);
+        ctx.fillRect(5, 3, 14, 3.5);
         ctx.fillStyle = '#FF2E4C';
-        ctx.fillRect(18, -6.5, 4, 3);
-        ctx.fillRect(18, 3.5, 4, 3);
+        ctx.fillRect(17, -6, 3.5, 2.5);
+        ctx.fillRect(17, 3.5, 3.5, 2.5);
         break;
       }
       case 'rocket_devastator': {
-        // Broad rocket pods + targeting core
         ctx.fillStyle = '#334155';
-        ctx.fillRect(-8, -11, 16, 22);
+        ctx.fillRect(-7, -10, 14, 20);
         ctx.fillStyle = '#64748B';
-        ctx.fillRect(4, -10, 11, 7);
-        ctx.fillRect(4, 3, 11, 7);
-        // Crimson rocket warhead tips
+        ctx.fillRect(3, -9, 10, 6);
+        ctx.fillRect(3, 3, 10, 6);
         ctx.fillStyle = '#EF4444';
-        ctx.fillRect(14, -9, 4, 5);
-        ctx.fillRect(14, 4, 4, 5);
+        ctx.fillRect(12, -8, 4, 4);
+        ctx.fillRect(12, 4, 4, 4);
         ctx.fillStyle = '#FACC15';
-        ctx.fillRect(1, -2, 6, 4);
+        ctx.fillRect(0, -2, 5, 4);
         break;
       }
       case 'hulk_scorcher': {
-        // Massive heavy-plated dreadnought chassis + heavy molten plasma cannon
         ctx.fillStyle = '#1E293B';
         ctx.strokeStyle = '#EF4444';
-        ctx.lineWidth = 1.5;
+        ctx.lineWidth = 1.4;
         ctx.beginPath();
-        ctx.arc(0, 0, 12, 0, Math.PI * 2);
+        ctx.arc(0, 0, 10.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
 
         ctx.fillStyle = '#475569';
-        ctx.fillRect(4, -7, 17, 14);
+        ctx.fillRect(3, -6, 15, 12);
         ctx.fillStyle = '#FACC15';
-        ctx.fillRect(16, -5, 6, 10);
+        ctx.fillRect(14, -4.5, 5, 9);
         ctx.fillStyle = '#FF2E4C';
-        ctx.fillRect(-3, -4, 5, 8);
+        ctx.fillRect(-3, -3.5, 4.5, 7);
+        break;
+      }
+      case 'shredder_autocannon': {
+        // Quad-barrel rotary vulcan cannon
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(-7, -9, 14, 18);
+        ctx.fillStyle = '#CBD5E1';
+        ctx.fillRect(5, -7, 15, 2);
+        ctx.fillRect(5, -3, 16, 2);
+        ctx.fillRect(5, 1, 16, 2);
+        ctx.fillRect(5, 5, 15, 2);
+        ctx.fillStyle = '#FF2E4C';
+        ctx.fillRect(18, -6.5, 3, 13);
         break;
       }
     }
 
     ctx.restore();
 
-    // Small level badge below turret
+    // Compact level badge below slot
     ctx.fillStyle = '#0F172A';
-    ctx.fillRect(-10, 14, 20, 10);
+    ctx.fillRect(-11, 13, 22, 9.5);
     ctx.strokeStyle = '#475569';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(-10, 14, 20, 10);
+    ctx.lineWidth = 0.9;
+    ctx.strokeRect(-11, 13, 22, 9.5);
     ctx.fillStyle = '#E2E8F0';
-    ctx.font = '700 7.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.font = '700 7px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(`L${slot.level}`, 0, 19);
+    ctx.fillText(`L${slot.level}`, 0, 18);
+
+    ctx.restore();
+  }
+
+  private drawDeployedUnit(ctx: CanvasRenderingContext2D, unit: DeployedUnitEntity): void {
+    ctx.save();
+    ctx.translate(unit.x, unit.y);
+
+    // Subtle Automaton tactical aura ring
+    ctx.strokeStyle =
+      unit.unitType === 'factory_strider'
+        ? 'rgba(255, 46, 76, 0.45)'
+        : 'rgba(239, 68, 68, 0.3)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, unit.radius + 4, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.save();
+    ctx.rotate(unit.angleRad);
+
+    switch (unit.unitType) {
+      case 'berserker_pod': {
+        // Crimson assault Berserker with dual energized blades
+        ctx.fillStyle = '#1E293B';
+        ctx.strokeStyle = '#EF4444';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(0, 0, unit.radius - 2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        // Twin glowing plasma chainsaws
+        ctx.fillStyle = '#FF2E4C';
+        ctx.fillRect(6, -12, 13, 4);
+        ctx.fillRect(6, 8, 13, 4);
+        ctx.fillStyle = '#FDE047';
+        ctx.fillRect(-2, -4, 4, 8);
+        break;
+      }
+
+      case 'hulk_juggernaut': {
+        // Broad armored Hulk Juggernaut dreadnought
+        ctx.fillStyle = '#1E293B';
+        ctx.strokeStyle = '#F97316';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(-16, -18, 32, 36, 6);
+        ctx.fill();
+        ctx.stroke();
+
+        // Heavy arm cannons
+        ctx.fillStyle = '#64748B';
+        ctx.fillRect(8, -16, 17, 7);
+        ctx.fillRect(8, 9, 17, 7);
+        ctx.fillStyle = '#FACC15';
+        ctx.fillRect(21, -15, 5, 5);
+        ctx.fillRect(21, 10, 5, 5);
+        // Crimson optic core
+        ctx.fillStyle = '#FF2E4C';
+        ctx.fillRect(-3, -6, 7, 12);
+        break;
+      }
+
+      case 'annihilator_tank': {
+        // Heavy tracked chassis
+        ctx.fillStyle = '#0F172A';
+        ctx.fillRect(-22, -20, 44, 9);
+        ctx.fillRect(-22, 11, 44, 9);
+        ctx.fillStyle = '#334155';
+        ctx.strokeStyle = '#94A3B8';
+        ctx.lineWidth = 1.8;
+        ctx.fillRect(-18, -13, 36, 26);
+        ctx.strokeRect(-18, -13, 36, 26);
+
+        // Long siege turret cannon
+        ctx.fillStyle = '#475569';
+        ctx.beginPath();
+        ctx.arc(0, 0, 11, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#CBD5E1';
+        ctx.fillRect(6, -3.5, 24, 7);
+        ctx.fillStyle = '#FF2E4C';
+        ctx.fillRect(26, -3, 5, 6);
+        break;
+      }
+
+      case 'factory_strider': {
+        // Massive quad-legged Automaton titan walker!
+        ctx.fillStyle = '#1E293B';
+        ctx.strokeStyle = '#FF2E4C';
+        ctx.lineWidth = 2.4;
+        // Armored leg struts
+        ctx.fillRect(-28, -28, 12, 10);
+        ctx.fillRect(-28, 18, 12, 10);
+        ctx.fillRect(14, -28, 12, 10);
+        ctx.fillRect(14, 18, 12, 10);
+        // Main dreadnought hull
+        ctx.beginPath();
+        ctx.roundRect(-24, -22, 48, 44, 7);
+        ctx.fill();
+        ctx.stroke();
+        // Chin twin lasers
+        ctx.fillStyle = '#94A3B8';
+        ctx.fillRect(20, -12, 14, 4);
+        ctx.fillRect(20, 8, 14, 4);
+        // Dorsal heavy siege cannon
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(-8, -6, 30, 12);
+        ctx.fillStyle = '#FF2E4C';
+        ctx.fillRect(20, -4, 9, 8);
+        // Glowing red titan optic visor
+        ctx.fillStyle = '#FF2E4C';
+        ctx.fillRect(10, -14, 5, 28);
+        break;
+      }
+
+      case 'strider_drone': {
+        ctx.fillStyle = '#334155';
+        ctx.strokeStyle = '#FF2E4C';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(10, 0);
+        ctx.lineTo(-7, -7);
+        ctx.lineTo(-4, 0);
+        ctx.lineTo(-7, 7);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#FF2E4C';
+        ctx.fillRect(2, -2, 4, 4);
+        break;
+      }
+    }
+
+    ctx.restore();
+
+    // Unit HP bar + lifetime bar above unit
+    const barW = Math.max(24, unit.radius * 1.9);
+    const hpRatio = Math.max(0, Math.min(1, unit.hp / unit.maxHp));
+    const lifeRatio = Math.max(0, Math.min(1, unit.lifetimeRemainingMs / unit.maxLifetimeMs));
+    const barY = -unit.radius - 11;
+
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.85)';
+    ctx.fillRect(-barW / 2, barY, barW, 4);
+    ctx.fillStyle = '#EF4444';
+    ctx.fillRect(-barW / 2, barY, barW * hpRatio, 4);
+
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.85)';
+    ctx.fillRect(-barW / 2, barY + 5, barW, 2);
+    ctx.fillStyle = '#38BDF8';
+    ctx.fillRect(-barW / 2, barY + 5, barW * lifeRatio, 2);
 
     ctx.restore();
   }
@@ -523,7 +694,6 @@ export class CanvasRenderer {
 
     switch (enemy.type) {
       case 'drop_trooper': {
-        // Nimble cobalt human shock trooper
         ctx.fillStyle = '#1D4ED8';
         ctx.strokeStyle = '#93C5FD';
         ctx.lineWidth = 1.4;
@@ -532,14 +702,12 @@ export class CanvasRenderer {
         ctx.fill();
         ctx.stroke();
 
-        // Helmet visor
         ctx.fillStyle = '#E0F2FE';
         ctx.fillRect(-5, 1, 10, 3.5);
         break;
       }
 
       case 'shield_breacher': {
-        // Armored vanguard with front energy riot shield
         ctx.fillStyle = '#334155';
         ctx.strokeStyle = '#60A5FA';
         ctx.lineWidth = 1.8;
@@ -548,7 +716,6 @@ export class CanvasRenderer {
         ctx.fill();
         ctx.stroke();
 
-        // Forward glowing cyan riot shield arc
         ctx.strokeStyle = '#38BDF8';
         ctx.lineWidth = 3.5;
         ctx.beginPath();
@@ -561,14 +728,11 @@ export class CanvasRenderer {
       }
 
       case 'exo_walker': {
-        // Heavy bipedal human mech with dual shoulder cannons
         ctx.fillStyle = '#3F4F44';
         ctx.strokeStyle = '#A3E635';
         ctx.lineWidth = 1.6;
-        // Shoulder pods
         ctx.fillRect(-20, -10, 8, 18);
         ctx.fillRect(12, -10, 8, 18);
-        // Main armored cockpit
         ctx.beginPath();
         ctx.moveTo(-13, -15);
         ctx.lineTo(13, -15);
@@ -579,14 +743,12 @@ export class CanvasRenderer {
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
-        // Cockpit viewport
         ctx.fillStyle = '#FACC15';
         ctx.fillRect(-7, -3, 14, 5);
         break;
       }
 
       case 'orbital_commander': {
-        // Boss unit: heavy gold-trimmed command dreadnought
         const pulse = 0.7 + Math.sin(this.animTimeSec * 6) * 0.25;
         ctx.strokeStyle = `rgba(250, 204, 21, ${pulse})`;
         ctx.lineWidth = 2;
@@ -608,7 +770,6 @@ export class CanvasRenderer {
         ctx.fill();
         ctx.stroke();
 
-        // Command crest core
         ctx.fillStyle = '#38BDF8';
         ctx.fillRect(-12, -4, 24, 7);
         ctx.fillStyle = '#FACC15';
@@ -617,7 +778,6 @@ export class CanvasRenderer {
       }
     }
 
-    // Overhead HP bar
     const hpRatio = Math.max(0, Math.min(1, enemy.hp / enemy.maxHp));
     if (hpRatio < 1 || enemy.type === 'orbital_commander') {
       const barW = enemy.type === 'orbital_commander' ? 56 : Math.max(20, enemy.radius * 1.9);
@@ -646,33 +806,32 @@ export class CanvasRenderer {
     ctx.rotate(angle);
 
     if (p.source === 'main_tower') {
-      // Glowing red laser blaster bolt
       ctx.fillStyle = p.isCritical ? 'rgba(250, 204, 21, 0.35)' : 'rgba(255, 46, 76, 0.35)';
-      ctx.fillRect(-12, -4, 18, 8);
-
+      ctx.fillRect(-13, -4, 19, 8);
       ctx.fillStyle = p.isCritical ? '#FACC15' : '#FF2E4C';
-      ctx.fillRect(-10, -2, 15, 4);
-
+      ctx.fillRect(-11, -2, 16, 4);
       ctx.fillStyle = '#FFF1F2';
       ctx.fillRect(-4, -1, 8, 2);
-    } else if (p.sourceUnitType === 'grenadier') {
-      // Pulsing AoE plasma grenade orb
+    } else if (
+      p.sourceUnitType === 'grenadier' ||
+      p.sourceDropType === 'annihilator_tank'
+    ) {
       ctx.fillStyle = 'rgba(249, 115, 22, 0.35)';
       ctx.beginPath();
       ctx.arc(0, 0, p.radius + 3, 0, Math.PI * 2);
       ctx.fill();
-
       ctx.fillStyle = '#F97316';
       ctx.beginPath();
       ctx.arc(0, 0, p.radius, 0, Math.PI * 2);
       ctx.fill();
-
       ctx.fillStyle = '#FEF08A';
       ctx.beginPath();
       ctx.arc(0, 0, p.radius * 0.45, 0, Math.PI * 2);
       ctx.fill();
-    } else if (p.sourceUnitType === 'rocket_devastator') {
-      // Armor-piercing rocket with exhaust flame
+    } else if (
+      p.sourceUnitType === 'rocket_devastator' ||
+      p.sourceDropType === 'factory_strider'
+    ) {
       ctx.fillStyle = '#F97316';
       ctx.fillRect(-12, -2, 6, 4);
       ctx.fillStyle = '#E2E8F0';
@@ -684,8 +843,10 @@ export class CanvasRenderer {
       ctx.lineTo(5, 2.5);
       ctx.closePath();
       ctx.fill();
-    } else if (p.sourceUnitType === 'hulk_scorcher') {
-      // Heavy incandescent plasma blast
+    } else if (
+      p.sourceUnitType === 'hulk_scorcher' ||
+      p.sourceDropType === 'hulk_juggernaut'
+    ) {
       ctx.fillStyle = 'rgba(250, 204, 21, 0.35)';
       ctx.beginPath();
       ctx.arc(0, 0, p.radius + 4, 0, Math.PI * 2);
@@ -695,13 +856,11 @@ export class CanvasRenderer {
       ctx.arc(0, 0, p.radius, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#FEF9C3';
-      ctx.beginPath();
       ctx.arc(1, 0, p.radius * 0.5, 0, Math.PI * 2);
       ctx.fill();
     } else {
-      // Heavy Devastator rapid repeater bolt
       ctx.fillStyle = '#FF2E4C';
-      ctx.fillRect(-8, -1.6, 13, 3.2);
+      ctx.fillRect(-9, -1.6, 14, 3.2);
       ctx.fillStyle = '#FECDD3';
       ctx.fillRect(-3, -0.8, 7, 1.6);
     }

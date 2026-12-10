@@ -39,10 +39,14 @@ class SoundFXController {
 
       switch (ev.type) {
         case 'PROJECTILE_FIRED':
-          this.playShot(ev.isMainTower, ev.unitType);
+          this.playShot(ev.isMainTower, ev.unitType ?? ev.dropType);
           break;
         case 'SPLASH_DETONATED':
-          this.playExplosion(ev.unitType === 'grenadier' ? 1 : 0.75);
+          this.playExplosion(ev.unitType === 'factory_strider' ? 1.3 : 1);
+          break;
+        case 'DROP_LANDED':
+          this.playOrbitalDropImpact();
+          this.vibrate([25, 20, 40]);
           break;
         case 'ENEMY_HIT':
           if (ev.isCrit) {
@@ -70,6 +74,8 @@ class SoundFXController {
           break;
         case 'UPGRADE_PURCHASED':
           this.playUpgradeClick();
+          break;
+        default:
           break;
       }
     }
@@ -126,21 +132,27 @@ class SoundFXController {
     this.lastShotSoundAt = nowMs;
 
     if (isMainTower) {
-      this.playTone('sawtooth', 780, 210, 0.065, 0.045);
-    } else if (unitType === 'grenadier') {
-      this.playTone('triangle', 260, 110, 0.09, 0.06);
-    } else if (unitType === 'rocket_devastator') {
-      this.playTone('sawtooth', 320, 140, 0.11, 0.055);
-    } else if (unitType === 'hulk_scorcher') {
-      this.playTone('square', 220, 90, 0.1, 0.055);
+      this.playTone('sawtooth', 780, 210, 0.06, 0.04);
+    } else if (unitType === 'grenadier' || unitType === 'annihilator_tank') {
+      this.playTone('triangle', 240, 95, 0.095, 0.06);
+    } else if (unitType === 'rocket_devastator' || unitType === 'factory_strider') {
+      this.playTone('sawtooth', 300, 120, 0.11, 0.055);
+    } else if (unitType === 'hulk_scorcher' || unitType === 'hulk_juggernaut') {
+      this.playTone('square', 220, 88, 0.095, 0.055);
     } else {
-      this.playTone('square', 920, 360, 0.045, 0.03);
+      this.playTone('square', 920, 360, 0.042, 0.028);
     }
   }
 
+  private playOrbitalDropImpact(): void {
+    this.playTone('sawtooth', 420, 48, 0.28, 0.12);
+    this.playTone('triangle', 120, 28, 0.36, 0.13, 0.03);
+    this.playTone('square', 180, 90, 0.14, 0.06, 0.08);
+  }
+
   private playExplosion(intensity: number): void {
-    this.playTone('sawtooth', 160, 38, 0.18 * intensity, 0.09 * intensity);
-    this.playTone('triangle', 95, 32, 0.22 * intensity, 0.08 * intensity);
+    this.playTone('sawtooth', 160, 38, 0.18 * intensity, 0.085 * intensity);
+    this.playTone('triangle', 95, 32, 0.22 * intensity, 0.075 * intensity);
   }
 
   private playCritPing(): void {
@@ -149,7 +161,7 @@ class SoundFXController {
     const nowMs = ctx.currentTime * 1000;
     if (nowMs - this.lastHitSoundAt < 55) return;
     this.lastHitSoundAt = nowMs;
-    this.playTone('sine', 1240, 1680, 0.055, 0.035);
+    this.playTone('sine', 1240, 1680, 0.055, 0.032);
   }
 
   private playKillPop(): void {
@@ -158,7 +170,7 @@ class SoundFXController {
     const nowMs = ctx.currentTime * 1000;
     if (nowMs - this.lastHitSoundAt < 40) return;
     this.lastHitSoundAt = nowMs;
-    this.playTone('triangle', 420, 140, 0.06, 0.04);
+    this.playTone('triangle', 420, 140, 0.058, 0.038);
   }
 
   private playBossEliminated(): void {
@@ -168,7 +180,7 @@ class SoundFXController {
   }
 
   private playWallAlarm(): void {
-    this.playTone('square', 180, 130, 0.09, 0.065);
+    this.playTone('square', 180, 130, 0.09, 0.06);
   }
 
   private playWaveClear(): void {
@@ -184,8 +196,8 @@ class SoundFXController {
   }
 
   private playUpgradeClick(): void {
-    this.playTone('sine', 520, 780, 0.06, 0.055);
-    this.playTone('sine', 780, 1040, 0.07, 0.05, 0.045);
+    this.playTone('sine', 520, 780, 0.06, 0.05);
+    this.playTone('sine', 780, 1040, 0.07, 0.045, 0.045);
   }
 }
 

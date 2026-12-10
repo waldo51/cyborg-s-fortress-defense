@@ -1,6 +1,9 @@
 import { useState } from 'react';
-import { Award, Crosshair, Play, RotateCcw, Wrench } from 'lucide-react';
+import { Award, Crosshair, Orbit, Play, RotateCcw, Wrench } from 'lucide-react';
 import { soundFX } from '../audio/soundFX';
+import { DROP_UNIT_CONFIGS } from '../engine/config';
+import { formatCompactNumber } from '../engine/selectors';
+import type { DropUnitType } from '../engine/types';
 import { DefeatModal } from './components/DefeatModal';
 import { HUD } from './components/HUD';
 import { SettingsModal } from './components/SettingsModal';
@@ -55,6 +58,13 @@ export function App() {
     dispatch({ type: 'RETRY_WAVE' });
   };
 
+  const handleDeployDrop = (dropType: DropUnitType) => {
+    soundFX.unlock();
+    dispatch({ type: 'DEPLOY_DROP', payload: { dropType } });
+  };
+
+  const unlockedDrops = uiState.dropSlots.filter((d) => d.isUnlocked);
+
   return (
     <div className="flex h-[100dvh] w-full select-none items-center justify-center overflow-hidden bg-[#060B16]">
       <div className="relative flex h-full w-full max-w-[460px] flex-col overflow-hidden bg-[#0F172A] shadow-2xl shadow-black/80 sm:border-x sm:border-slate-800/90">
@@ -79,6 +89,59 @@ export function App() {
               <div className="rounded-md border border-red-500/60 bg-slate-950/90 px-3 py-1.5 text-center font-mono text-[10px] font-extrabold uppercase tracking-wider text-red-300 shadow-lg backdrop-blur">
                 {waveBanner}
               </div>
+            </div>
+          )}
+
+          {/* Live Orbital Drop Dock (appears during active wave once any drop is unlocked) */}
+          {uiState.phase === 'playing' && unlockedDrops.length > 0 && (
+            <div className="pointer-events-none absolute inset-x-2 bottom-2 z-10 flex justify-center gap-1.5">
+              {unlockedDrops.map((slot) => {
+                const cfg =
+                  DROP_UNIT_CONFIGS.find((c) => c.dropType === slot.dropType) ??
+                  DROP_UNIT_CONFIGS[0];
+                const isReady = slot.currentCooldownMs <= 0;
+                const progressPct =
+                  slot.cooldownMs > 0
+                    ? Math.max(
+                        0,
+                        Math.min(100, (1 - slot.currentCooldownMs / slot.cooldownMs) * 100),
+                      )
+                    : 100;
+
+                return (
+                  <button
+                    key={slot.dropType}
+                    type="button"
+                    disabled={!isReady}
+                    onClick={() => handleDeployDrop(slot.dropType)}
+                    className={`pointer-events-auto relative flex min-w-[74px] flex-col items-center overflow-hidden rounded-lg border px-2 py-1.5 font-mono backdrop-blur transition ${
+                      isReady
+                        ? 'border-red-500 bg-red-950/85 text-white shadow-lg shadow-red-900/60 hover:bg-red-900/90 active:scale-95'
+                        : 'border-slate-700/90 bg-slate-950/80 text-slate-400'
+                    }`}
+                  >
+                    <div
+                      className={`pointer-events-none absolute inset-y-0 left-0 transition-[width] duration-150 ${
+                        isReady ? 'bg-red-500/20' : 'bg-slate-700/30'
+                      }`}
+                      style={{ width: `${progressPct}%` }}
+                    />
+                    <span className="relative z-10 flex items-center gap-1 text-[9.5px] font-extrabold uppercase">
+                      <Orbit
+                        className={`h-3 w-3 ${isReady ? 'text-red-400' : 'text-slate-500'}`}
+                      />
+                      {cfg.shortName}
+                    </span>
+                    <span
+                      className={`relative z-10 text-[9px] font-bold ${
+                        isReady ? 'text-amber-300' : 'text-slate-400'
+                      }`}
+                    >
+                      {isReady ? 'DROP READY' : `${Math.ceil(slot.currentCooldownMs / 1000)}s`}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           )}
 
@@ -143,13 +206,14 @@ export function App() {
                   <div>
                     <div className="text-[9px] uppercase text-slate-400">Clear Bonus</div>
                     <div className="flex items-center justify-center gap-0.5 text-xs font-extrabold text-amber-300">
-                      <Wrench className="h-3 w-3" />+{uiState.wave.lastWaveClearBonus}
+                      <Wrench className="h-3 w-3" />+
+                      {formatCompactNumber(uiState.wave.lastWaveClearBonus)}
                     </div>
                   </div>
                   <div>
                     <div className="text-[9px] uppercase text-slate-400">Wave Total</div>
                     <div className="text-xs font-extrabold text-amber-300">
-                      +{uiState.wave.scrapEarnedThisWave}
+                      +{formatCompactNumber(uiState.wave.scrapEarnedThisWave)}
                     </div>
                   </div>
                 </div>
