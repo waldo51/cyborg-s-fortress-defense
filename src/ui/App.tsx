@@ -290,7 +290,6 @@ export function App() {
             state={uiState}
             soundMuted={soundMuted}
             storageFallback={storageFallback}
-            dispatch={dispatch}
             onToggleMute={toggleMute}
             onExportSave={exportSave}
             onImportSave={importSave}

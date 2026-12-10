@@ -8,15 +8,13 @@ import {
   Volume2,
   VolumeX,
   X,
-  Zap,
 } from 'lucide-react';
-import type { GameAction, GameState } from '../../engine/types';
+import type { GameState } from '../../engine/types';
 
 interface SettingsModalProps {
   state: GameState;
   soundMuted: boolean;
   storageFallback: boolean;
-  dispatch: (action: GameAction) => void;
   onToggleMute: () => void;
   onExportSave: () => string;
   onImportSave: (json: string) => boolean;
@@ -28,7 +26,6 @@ export function SettingsModal({
   state,
   soundMuted,
   storageFallback,
-  dispatch,
   onToggleMute,
   onExportSave,
   onImportSave,
@@ -107,27 +104,6 @@ export function SettingsModal({
         </div>
 
         <div className="mt-3 space-y-2.5">
-          {/* Aim Mode */}
-          <button
-            type="button"
-            onClick={() => dispatch({ type: 'TOGGLE_AUTO_FIRE' })}
-            className="flex w-full items-center justify-between rounded-lg border border-slate-700/80 bg-slate-950/70 px-3 py-2.5 font-mono text-xs"
-          >
-            <span className="flex items-center gap-2 text-slate-200">
-              <Zap className="h-4 w-4 text-red-400" />
-              Aim Mode
-            </span>
-            <span
-              className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
-                state.aim.alwaysAutoFire
-                  ? 'bg-red-500/20 text-red-300'
-                  : 'bg-slate-800 text-slate-300'
-              }`}
-            >
-              {state.aim.alwaysAutoFire ? 'Always Auto-Fire' : 'Hold-to-Fire'}
-            </span>
-          </button>
-
           {/* Audio Toggle */}
           <button
             type="button"

@@ -484,7 +484,7 @@ describe('Cyborg’s Fortress Defense Pure Engine', () => {
         state = { ...state, scrap: 500, wave: { ...state.wave, highestWave: 2 } };
         state = gameReducer(state, { type: 'UNLOCK_TURRET', payload: { slotIndex: 0 } });
         state = gameReducer(state, { type: 'START_WAVE' });
-        state = gameReducer(state, { type: 'TOGGLE_AUTO_FIRE' });
+        expect(state.aim.alwaysAutoFire).toBe(true);
         state = gameReducer(state, {
           type: 'AIM_MOVE',
           payload: { angleRad: -Math.PI / 2 },

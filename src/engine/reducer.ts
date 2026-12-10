@@ -95,7 +95,7 @@ export function createInitialState(): GameState {
     aim: {
       isAiming: false,
       aimAngleRad: DEFAULT_AIM_RAD,
-      alwaysAutoFire: false,
+      alwaysAutoFire: true,
     },
     wall: {
       hp: wallStats.maxHp,
@@ -890,7 +890,7 @@ export function reduceWithEvents(
           scrap: Math.max(0, Math.floor(progress.scrap)),
           aim: {
             ...base.aim,
-            alwaysAutoFire: Boolean(progress.settings.alwaysAutoFire),
+            alwaysAutoFire: true,
           },
           wall: {
             ...wallLevels,

@@ -268,27 +268,13 @@ export function UpgradeDrawer({ state, dispatch }: UpgradeDrawerProps) {
         <button
           type="button"
           onClick={cycleBulk}
-          className="flex shrink-0 flex-col items-center justify-center rounded-md border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono leading-tight hover:border-amber-400/60"
+          className="flex shrink-0 flex-col items-center justify-center rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono leading-tight hover:border-amber-400/60"
           title="Upgrade purchase quantity per tap (1x / 5x / 10x)"
         >
           <span className="text-[7px] font-bold uppercase tracking-wider text-slate-400">
             BUY
           </span>
           <span className="text-[10px] font-extrabold text-amber-300">×{bulkCount}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => dispatch({ type: 'TOGGLE_AUTO_FIRE' })}
-          className={`flex shrink-0 items-center gap-0.5 rounded-md border px-1.5 py-1.5 font-mono text-[10px] font-bold uppercase transition ${
-            state.aim.alwaysAutoFire
-              ? 'border-red-500/80 bg-red-500/20 text-red-300'
-              : 'border-slate-700 bg-slate-900 text-slate-400'
-          }`}
-          title="Toggle Always Auto-Fire vs Hold-to-Fire"
-        >
-          <Zap className="h-3 w-3" />
-          {state.aim.alwaysAutoFire ? 'AUTO' : 'HOLD'}
         </button>
       </div>
 
