@@ -189,7 +189,7 @@ describe('Cyborg’s Fortress Defense Pure Engine', () => {
 
     it('preserves all permanent upgrades and remaining scrap across defeat and retry', () => {
       let state = createInitialState();
-      state = { ...state, scrap: 1000 };
+      state = { ...state, scrap: 5000, wave: { ...state.wave, highestWave: 5 } };
       state = gameReducer(state, {
         type: 'UPGRADE_MAIN_TOWER',
         payload: { stat: 'damage', count: 3 },
@@ -228,21 +228,46 @@ describe('Cyborg’s Fortress Defense Pure Engine', () => {
     });
   });
 
-  describe('6 Wave-Gated Wall Units & AoE splash', () => {
+  describe('6 Wave-Gated Wall Units, alternating Left/Right placement & AoE splash', () => {
+    it('alternates Wall Unit placements symmetrically Left/Right around the Central Grunt', () => {
+      expect(TURRET_ARCHETYPES[0].x).toBeLessThan(MAIN_TOWER_X); // Left-Inner
+      expect(TURRET_ARCHETYPES[1].x).toBeGreaterThan(MAIN_TOWER_X); // Right-Inner
+      expect(TURRET_ARCHETYPES[2].x).toBeLessThan(MAIN_TOWER_X); // Left-Mid
+      expect(TURRET_ARCHETYPES[3].x).toBeGreaterThan(MAIN_TOWER_X); // Right-Mid
+      expect(TURRET_ARCHETYPES[4].x).toBeLessThan(MAIN_TOWER_X); // Left-Outer
+      expect(TURRET_ARCHETYPES[5].x).toBeGreaterThan(MAIN_TOWER_X); // Right-Outer
+
+      // Symmetric mirror distances from center (200)
+      expect(MAIN_TOWER_X - TURRET_ARCHETYPES[0].x).toBe(
+        TURRET_ARCHETYPES[1].x - MAIN_TOWER_X,
+      );
+      expect(MAIN_TOWER_X - TURRET_ARCHETYPES[2].x).toBe(
+        TURRET_ARCHETYPES[3].x - MAIN_TOWER_X,
+      );
+      expect(MAIN_TOWER_X - TURRET_ARCHETYPES[4].x).toBe(
+        TURRET_ARCHETYPES[5].x - MAIN_TOWER_X,
+      );
+    });
+
     it('enforces wave gating before unlocking later wall units', () => {
       let state = createInitialState();
-      state = { ...state, scrap: 50000 };
+      state = { ...state, scrap: 500000 };
 
-      // Slot 0 (Scout Marauder) requires Wave 1 -> unlocks immediately
+      // Slot 0 (Scout Marauder) requires Wave 2 -> blocked on Wave 1
+      state = gameReducer(state, { type: 'UNLOCK_TURRET', payload: { slotIndex: 0 } });
+      expect(state.turretSlots[0].isUnlocked).toBe(false);
+
+      // Once highestWave reaches 2, Scout Marauder unlocks
+      state = { ...state, wave: { ...state.wave, highestWave: 2 } };
       state = gameReducer(state, { type: 'UNLOCK_TURRET', payload: { slotIndex: 0 } });
       expect(state.turretSlots[0].isUnlocked).toBe(true);
 
-      // Slot 1 (Grenadier) requires Wave 3 -> blocked on Wave 1
+      // Slot 1 (Grenadier) requires Wave 5 -> blocked at Wave 2
       state = gameReducer(state, { type: 'UNLOCK_TURRET', payload: { slotIndex: 1 } });
       expect(state.turretSlots[1].isUnlocked).toBe(false);
 
-      // Once highestWave reaches 3, Grenadier unlocks
-      state = { ...state, wave: { ...state.wave, highestWave: 3 } };
+      // Once highestWave reaches 5, Grenadier unlocks
+      state = { ...state, wave: { ...state.wave, highestWave: 5 } };
       state = gameReducer(state, { type: 'UNLOCK_TURRET', payload: { slotIndex: 1 } });
       expect(state.turretSlots[1].isUnlocked).toBe(true);
       expect(state.turretSlots[1].splashRadius).toBe(48);
@@ -310,17 +335,18 @@ describe('Cyborg’s Fortress Defense Pure Engine', () => {
   describe('Orbital Drops (Juggernaut & Factory Strider)', () => {
     it('gates drops by wave, deploys mid-screen with shockwave, blocks enemies, and fabricates Strider drones', () => {
       let state = createInitialState();
-      state = { ...state, scrap: 100000 };
+      state = { ...state, scrap: 500000 };
 
-      // Factory Strider requires Wave 15 -> blocked on Wave 1
+      // Factory Strider requires Wave 35 -> blocked on Wave 15
+      state = { ...state, wave: { ...state.wave, highestWave: 15 } };
       state = gameReducer(state, {
         type: 'UNLOCK_DROP',
         payload: { dropType: 'factory_strider' },
       });
       expect(state.dropSlots[3].isUnlocked).toBe(false);
 
-      // Reach Wave 15 -> unlock & upgrade Factory Strider
-      state = { ...state, wave: { ...state.wave, highestWave: 15 } };
+      // Reach Wave 35 -> unlock & upgrade Factory Strider
+      state = { ...state, wave: { ...state.wave, highestWave: 35 } };
       state = gameReducer(state, {
         type: 'UNLOCK_DROP',
         payload: { dropType: 'factory_strider' },
@@ -402,7 +428,7 @@ describe('Cyborg’s Fortress Defense Pure Engine', () => {
     it('transitions cleanly to wave_clear and hydrates saves without losing upgrades or drops', () => {
       let state = createInitialState();
       state = { ...state, scrap: 50000, wave: { ...state.wave, highestWave: 15 } };
-      expect(getWallUpgradeCost(state.wall, 'maxHp')).toBe(40);
+      expect(getWallUpgradeCost(state.wall, 'maxHp')).toBe(55);
       state = gameReducer(state, { type: 'UPGRADE_WALL', payload: { stat: 'maxHp' } });
       state = gameReducer(state, { type: 'UNLOCK_TURRET', payload: { slotIndex: 0 } });
       state = gameReducer(state, {
@@ -455,7 +481,7 @@ describe('Cyborg’s Fortress Defense Pure Engine', () => {
       const runScenario = (): GameState => {
         const rng = createSeededRng(424242);
         let state = createInitialState();
-        state = { ...state, scrap: 500 };
+        state = { ...state, scrap: 500, wave: { ...state.wave, highestWave: 2 } };
         state = gameReducer(state, { type: 'UNLOCK_TURRET', payload: { slotIndex: 0 } });
         state = gameReducer(state, { type: 'START_WAVE' });
         state = gameReducer(state, { type: 'TOGGLE_AUTO_FIRE' });

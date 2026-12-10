@@ -63,13 +63,13 @@ export function getMainTowerSingleCost(
 
   switch (stat) {
     case 'damage':
-      return Math.floor(35 * Math.pow(1.14, currentLevel - 1));
+      return Math.floor(45 * Math.pow(1.155, currentLevel - 1));
     case 'fireRate':
-      return Math.floor(45 * Math.pow(1.145, currentLevel - 1));
+      return Math.floor(60 * Math.pow(1.16, currentLevel - 1));
     case 'speed':
-      return Math.floor(30 * Math.pow(1.13, currentLevel - 1));
+      return Math.floor(40 * Math.pow(1.145, currentLevel - 1));
     case 'crit':
-      return Math.floor(60 * Math.pow(1.15, currentLevel - 1));
+      return Math.floor(75 * Math.pow(1.165, currentLevel - 1));
   }
 }
 
@@ -166,11 +166,11 @@ export function getTurretSingleCost(
   const base = TURRET_ARCHETYPES[slotIndex].upgradeCostBase;
   switch (stat) {
     case 'damage':
-      return Math.floor(base * Math.pow(1.14, currentLevel - 1));
+      return Math.floor(base * Math.pow(1.155, currentLevel - 1));
     case 'fireRate':
-      return Math.floor(base * 1.25 * Math.pow(1.145, currentLevel - 1));
+      return Math.floor(base * 1.25 * Math.pow(1.16, currentLevel - 1));
     case 'range':
-      return Math.floor(base * 0.85 * Math.pow(1.13, currentLevel - 1));
+      return Math.floor(base * 0.85 * Math.pow(1.145, currentLevel - 1));
   }
 }
 
@@ -234,7 +234,7 @@ export function getDropUnlockCost(dropType: DropUnitType): number {
 export function getDropUpgradeCost(slot: DropSlotState): number | null {
   if (!slot.isUnlocked || slot.level >= MAX_UPGRADE_LEVEL) return null;
   const cfg = getDropConfig(slot.dropType);
-  return Math.floor(cfg.upgradeCostBase * Math.pow(1.15, slot.level - 1));
+  return Math.floor(cfg.upgradeCostBase * Math.pow(1.165, slot.level - 1));
 }
 
 export function computeDropUnitCombatStats(dropType: DropUnitType, level: number) {
@@ -271,11 +271,11 @@ export function getWallSingleCost(
   if (currentLevel >= MAX_UPGRADE_LEVEL) return null;
   switch (stat) {
     case 'maxHp':
-      return Math.floor(40 * Math.pow(1.14, currentLevel - 1));
+      return Math.floor(55 * Math.pow(1.155, currentLevel - 1));
     case 'armor':
-      return Math.floor(65 * Math.pow(1.15, currentLevel - 1));
+      return Math.floor(85 * Math.pow(1.165, currentLevel - 1));
     case 'regen':
-      return Math.floor(75 * Math.pow(1.15, currentLevel - 1));
+      return Math.floor(100 * Math.pow(1.165, currentLevel - 1));
   }
 }
 
