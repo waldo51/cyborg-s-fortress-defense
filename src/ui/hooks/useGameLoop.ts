@@ -327,6 +327,18 @@ export function useGameLoop(): UseGameLoopResult {
           renderer?.ingestEvents(events);
           soundFX.handleEvents(events);
 
+          for (let i = 0; i < events.length; i++) {
+            const ev = events[i];
+            if (ev?.type === 'BEACON_SPAWNED') {
+              showBanner(
+                ev.beaconType === 'eagle_airstrike'
+                  ? 'WARNING: HUMAN EAGLE AIRSTRIKE BEACON — SNIPE TO CANCEL!'
+                  : 'HUMAN HELLPOD BEACON DETECTED — INTERCEPT!',
+                2200,
+              );
+            }
+          }
+
           const shouldPersist = events.some(
             (ev) => ev.type === 'WAVE_CLEARED' || ev.type === 'WAVE_FAILED',
           );
@@ -361,7 +373,7 @@ export function useGameLoop(): UseGameLoopResult {
         clearTimeout(bannerTimerRef.current);
       }
     };
-  }, [persistCurrentState]);
+  }, [persistCurrentState, showBanner]);
 
   return {
     canvasRef,

@@ -679,5 +679,123 @@ describe('Cyborg’s Fortress Defense Pure Engine', () => {
       const next = stepSimulation(state, 50, () => 0.5).state;
       expect(next.detectorAngleRad).not.toBe(initialAngle);
     });
+
+    it('spawns Human Stratagem Beacons on Wave 2+, allows sniping to cancel for bonus Scrap, and executes Hellpods & Eagle Strafes when ignored', () => {
+      // 1. Sniping an Eagle Airstrike beacon cancels strike and awards Scrap bounty
+      let state = createInitialState();
+      state = { ...state, wave: { ...state.wave, currentWave: 3, highestWave: 2 } };
+      state = gameReducer(state, { type: 'START_WAVE' });
+      state = {
+        ...state,
+        wave: { ...state.wave, spawnQueue: [], nextBeaconDelayMs: 99999 },
+        enemies: [makeEnemy({ id: 'e_hold', x: 40, y: 100, speed: 0 })],
+        enemyBeacons: [
+          {
+            id: 'b_eagle',
+            beaconType: 'eagle_airstrike',
+            x: 200,
+            y: 300,
+            radius: 16,
+            hp: 40,
+            maxHp: 40,
+            countdownMs: 3000,
+            maxCountdownMs: 3000,
+            scrapBounty: 25,
+          },
+        ],
+        projectiles: [
+          {
+            id: 'p_snipe',
+            x: 200,
+            y: 312,
+            prevX: 200,
+            prevY: 312,
+            vx: 0,
+            vy: -500,
+            radius: 4.5,
+            damage: 60,
+            isCritical: false,
+            pierceRemaining: 0,
+            bouncesRemaining: 0,
+            hitEnemyIds: [],
+            source: 'main_tower',
+          },
+        ],
+      };
+
+      const sniped = stepSimulation(state, 30, () => 0.9);
+      expect(sniped.events.some((e) => e.type === 'BEACON_DESTROYED')).toBe(true);
+      expect(sniped.events.some((e) => e.type === 'EAGLE_STRAFED')).toBe(false);
+      expect(sniped.state.enemyBeacons).toHaveLength(0);
+      expect(sniped.state.scrap).toBe(25);
+      expect(sniped.state.wall.hp).toBe(sniped.state.wall.maxHp);
+
+      // 2. Ignored Hellpod beacon lands mid-field and spawns shock troops
+      let hellpodState = createInitialState();
+      hellpodState = {
+        ...hellpodState,
+        wave: { ...hellpodState.wave, currentWave: 4, highestWave: 3 },
+      };
+      hellpodState = gameReducer(hellpodState, { type: 'START_WAVE' });
+      hellpodState = {
+        ...hellpodState,
+        wave: {
+          ...hellpodState.wave,
+          spawnQueue: [],
+          totalEnemiesInWave: 0,
+          enemiesSpawnedCount: 0,
+        },
+        enemyBeacons: [
+          {
+            id: 'b_pod',
+            beaconType: 'hellpod_reinforcement',
+            x: 180,
+            y: 280,
+            radius: 16,
+            hp: 100,
+            maxHp: 100,
+            countdownMs: 20,
+            maxCountdownMs: 3400,
+            scrapBounty: 20,
+          },
+        ],
+      };
+
+      const landed = stepSimulation(hellpodState, 30, () => 0.5);
+      expect(landed.events.some((e) => e.type === 'HELLPOD_LANDED')).toBe(true);
+      expect(landed.state.enemies.length).toBe(3); // Wave 4+: Shield Breacher + 2 Drop Troopers
+      expect(landed.state.enemies[0]?.y).toBeGreaterThanOrEqual(270);
+
+      // 3. Ignored Eagle Airstrike beacon damages Fabricator Wall
+      let eagleState = createInitialState();
+      eagleState = {
+        ...eagleState,
+        wave: { ...eagleState.wave, currentWave: 3, highestWave: 2 },
+      };
+      eagleState = gameReducer(eagleState, { type: 'START_WAVE' });
+      eagleState = {
+        ...eagleState,
+        wave: { ...eagleState.wave, spawnQueue: [] },
+        enemies: [makeEnemy({ id: 'e_hold2', x: 40, y: 100, speed: 0 })],
+        enemyBeacons: [
+          {
+            id: 'b_eagle2',
+            beaconType: 'eagle_airstrike',
+            x: 200,
+            y: 300,
+            radius: 16,
+            hp: 100,
+            maxHp: 100,
+            countdownMs: 15,
+            maxCountdownMs: 3600,
+            scrapBounty: 30,
+          },
+        ],
+      };
+
+      const strafed = stepSimulation(eagleState, 30, () => 0.5);
+      expect(strafed.events.some((e) => e.type === 'EAGLE_STRAFED')).toBe(true);
+      expect(strafed.state.wall.hp).toBeLessThan(strafed.state.wall.maxHp);
+    });
   });
 });

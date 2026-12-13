@@ -4,6 +4,7 @@ import {
   DETECTOR_MAX_RAD,
   DETECTOR_MIN_RAD,
   DETECTOR_SWEEP_SPEED_RAD_PER_SEC,
+  ENEMY_BEACON_CONFIG,
   ENEMY_BLUEPRINTS,
   getWaveClearBonus,
   getWaveHpMultiplier,
@@ -27,6 +28,8 @@ import {
 } from './selectors';
 import type {
   DeployedUnitEntity,
+  EnemyBeaconEntity,
+  EnemyBeaconType,
   EnemyEntity,
   EnemyType,
   GameEvent,
@@ -424,6 +427,7 @@ function stepSingleSubstep(
     dropSlots: clonedDrops,
     deployedUnits: initialState.deployedUnits.map((u) => ({ ...u })),
     hazardZones: initialState.hazardZones.map((z) => ({ ...z })),
+    enemyBeacons: initialState.enemyBeacons.map((b) => ({ ...b })),
     enemies: initialState.enemies.map((e) => ({ ...e })),
     projectiles: initialState.projectiles.map((p) => ({
       ...p,
@@ -490,7 +494,7 @@ function stepSingleSubstep(
     }
   }
 
-  // 2. Wave Spawner
+  // 2. Wave Spawner & Enemy Stratagem Beacons (Hellpods + Eagle Airstrikes)
   if (state.wave.spawnQueue.length > 0) {
     state.wave.nextSpawnDelayMs -= dtMs;
     while (state.wave.nextSpawnDelayMs <= 0 && state.wave.spawnQueue.length > 0) {
@@ -503,7 +507,126 @@ function stepSingleSubstep(
       state.wave.enemiesSpawnedCount += 1;
       state.wave.nextSpawnDelayMs += nextItem.spawnDelayMs;
     }
+
+    // Spawn Human Stratagem Beacons on Wave 2+ while wave reinforcements remain
+    if (
+      state.wave.currentWave >= ENEMY_BEACON_CONFIG.hellpodMinWave &&
+      state.enemyBeacons.length < ENEMY_BEACON_CONFIG.maxActiveBeacons
+    ) {
+      state.wave.nextBeaconDelayMs -= dtMs;
+      if (state.wave.nextBeaconDelayMs <= 0) {
+        const wave = state.wave.currentWave;
+        const canEagle = wave >= ENEMY_BEACON_CONFIG.eagleMinWave;
+        const beaconType: EnemyBeaconType =
+          canEagle && rng() < 0.48 ? 'eagle_airstrike' : 'hellpod_reinforcement';
+        const bx = Math.floor(54 + rng() * (ARENA_WIDTH - 108));
+        const by = Math.floor(200 + rng() * 160);
+        const w = wave - 1;
+        const hpScale = 1 + 0.18 * w + 0.018 * w * w;
+        const scrapMult = getWaveScrapMultiplier(wave);
+        const maxHp = Math.round(
+          (beaconType === 'eagle_airstrike'
+            ? ENEMY_BEACON_CONFIG.eagleBaseHp
+            : ENEMY_BEACON_CONFIG.hellpodBaseHp) * hpScale,
+        );
+        const maxCountdownMs =
+          beaconType === 'eagle_airstrike'
+            ? ENEMY_BEACON_CONFIG.eagleCountdownMs
+            : ENEMY_BEACON_CONFIG.hellpodCountdownMs;
+        const scrapBounty = Math.max(
+          5,
+          Math.round(
+            (beaconType === 'eagle_airstrike'
+              ? ENEMY_BEACON_CONFIG.eagleBaseBounty
+              : ENEMY_BEACON_CONFIG.hellpodBaseBounty) * scrapMult,
+          ),
+        );
+        const beacon: EnemyBeaconEntity = {
+          id: `b_${state.nextEntityId++}`,
+          beaconType,
+          x: bx,
+          y: by,
+          radius: ENEMY_BEACON_CONFIG.radius,
+          hp: maxHp,
+          maxHp,
+          countdownMs: maxCountdownMs,
+          maxCountdownMs,
+          scrapBounty,
+        };
+        state.enemyBeacons.push(beacon);
+        events.push({
+          type: 'BEACON_SPAWNED',
+          beaconId: beacon.id,
+          beaconType: beacon.beaconType,
+          x: beacon.x,
+          y: beacon.y,
+        });
+        state.wave.nextBeaconDelayMs = Math.max(6500, 11500 - wave * 180);
+      }
+    }
   }
+
+  // 2.2 Tick active Enemy Stratagem Beacons (countdown -> Hellpod drop or Eagle Strafe!)
+  for (let bIdx = 0; bIdx < state.enemyBeacons.length; bIdx++) {
+    const beacon = state.enemyBeacons[bIdx];
+    if (!beacon || beacon.hp <= 0) continue;
+    beacon.countdownMs -= dtMs;
+    if (beacon.countdownMs <= 0) {
+      beacon.hp = 0;
+      const wave = state.wave.currentWave;
+      if (beacon.beaconType === 'hellpod_reinforcement') {
+        const squadTypes: EnemyType[] =
+          wave >= 4
+            ? ['shield_breacher', 'drop_trooper', 'drop_trooper']
+            : ['drop_trooper', 'drop_trooper'];
+        for (let s = 0; s < squadTypes.length; s++) {
+          const eType = squadTypes[s]!;
+          const spawned = spawnEnemy(eType, wave, `e_${state.nextEntityId++}`, rng);
+          const offsetX = (s - (squadTypes.length - 1) / 2) * 24;
+          spawned.x = Math.max(26, Math.min(ARENA_WIDTH - 26, beacon.x + offsetX));
+          spawned.y = Math.min(WALL_Y - spawned.radius - 20, beacon.y + (s % 2) * 14);
+          state.enemies.push(spawned);
+          state.wave.totalEnemiesInWave += 1;
+          state.wave.enemiesSpawnedCount += 1;
+        }
+        events.push({
+          type: 'HELLPOD_LANDED',
+          x: beacon.x,
+          y: beacon.y,
+          squadSize: squadTypes.length,
+        });
+      } else {
+        // Eagle Airstrike strafes deployed units in the lane AND bombs the Fabricator Wall
+        const strafeScale = 1 + 0.12 * (wave - 1);
+        const unitDmg = Math.round(ENEMY_BEACON_CONFIG.eagleUnitBaseDamage * strafeScale);
+        for (let uIdx = 0; uIdx < state.deployedUnits.length; uIdx++) {
+          const unit = state.deployedUnits[uIdx]!;
+          if (unit.hp > 0 && Math.abs(unit.y - beacon.y) <= 68) {
+            unit.hp = Math.max(0, unit.hp - Math.round(unitDmg * (1 - unit.armor)));
+          }
+        }
+        const rawWallDmg = Math.round(
+          ENEMY_BEACON_CONFIG.eagleWallBaseDamage * strafeScale,
+        );
+        const netWallDmg = computeWallDamageTaken(rawWallDmg, state.wall.armor);
+        state.wall.hp = Math.max(0, state.wall.hp - netWallDmg);
+        events.push({
+          type: 'EAGLE_STRAFED',
+          y: beacon.y,
+          damageToWall: netWallDmg,
+        });
+        events.push({
+          type: 'WALL_DAMAGED',
+          currentHp: state.wall.hp,
+          damageTaken: netWallDmg,
+        });
+        if (state.wall.hp <= 0) {
+          return handleDefeat(state, events);
+        }
+      }
+    }
+  }
+  state.enemyBeacons = state.enemyBeacons.filter((b) => b.hp > 0);
 
   // 2.5 Napalm Hazard Zones (from Napalm Mortar evolution)
   const liveZones: HazardZoneEntity[] = [];
@@ -911,6 +1034,74 @@ function stepSingleSubstep(
     }
 
     let projectileConsumed = false;
+
+    // 7a. Check projectile hits against Shootable Enemy Stratagem Beacons first
+    for (let bIdx = 0; bIdx < state.enemyBeacons.length; bIdx++) {
+      const beacon = state.enemyBeacons[bIdx];
+      if (!beacon || beacon.hp <= 0) continue;
+      if (p.hitEnemyIds.includes(beacon.id)) continue;
+
+      const hitRadius = p.radius + beacon.radius;
+      const distSq = distPointToSegmentSq(
+        beacon.x,
+        beacon.y,
+        p.prevX,
+        p.prevY,
+        p.x,
+        p.y,
+      );
+      if (distSq <= hitRadius * hitRadius) {
+        const illuminated = isPointInDetectorBeam(
+          beacon.x,
+          beacon.y,
+          state.detectorAngleRad,
+        );
+        const bonusCrit =
+          !p.isCritical && illuminated && rng() < DETECTOR_CRIT_BONUS;
+        const dmg = bonusCrit
+          ? Math.round(p.damage * state.mainTower.critMultiplier)
+          : p.damage;
+        beacon.hp -= dmg;
+        state.stats.totalDamageDealt += dmg;
+        p.hitEnemyIds.push(beacon.id);
+        events.push({
+          type: 'ENEMY_HIT',
+          enemyId: beacon.id,
+          x: beacon.x,
+          y: beacon.y,
+          damage: dmg,
+          isCrit: p.isCritical || bonusCrit,
+        });
+        if (beacon.hp <= 0) {
+          const bounty = Math.max(
+            1,
+            Math.round(beacon.scrapBounty * (1 + salvageRank * 0.18)),
+          );
+          state.scrap += bounty;
+          state.wave.scrapEarnedThisWave += bounty;
+          state.stats.lifetimeScrapEarned += bounty;
+          events.push({
+            type: 'BEACON_DESTROYED',
+            beaconId: beacon.id,
+            beaconType: beacon.beaconType,
+            x: beacon.x,
+            y: beacon.y,
+            scrap: bounty,
+          });
+        }
+        if (p.pierceRemaining > 0) {
+          p.pierceRemaining -= 1;
+        } else {
+          projectileConsumed = true;
+          break;
+        }
+      }
+    }
+
+    if (projectileConsumed) {
+      continue;
+    }
+
     for (let eIdx = 0; eIdx < state.enemies.length; eIdx++) {
       const enemy = state.enemies[eIdx];
       if (!enemy || enemy.hp <= 0) continue;
@@ -1107,11 +1298,13 @@ function stepSingleSubstep(
 
   state.projectiles = [...liveProjectiles, ...spawnedSubProjectiles];
   state.enemies = state.enemies.filter((e) => e.hp > 0);
+  state.enemyBeacons = state.enemyBeacons.filter((b) => b.hp > 0);
 
   // 8. Wave Victory / Stage Completion & Boss Milestone Directive Check
   if (
     state.wave.spawnQueue.length === 0 &&
     state.enemies.length === 0 &&
+    state.enemyBeacons.length === 0 &&
     state.wave.enemiesSpawnedCount >= state.wave.totalEnemiesInWave &&
     state.wave.totalEnemiesInWave > 0
   ) {

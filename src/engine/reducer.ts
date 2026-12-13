@@ -141,6 +141,7 @@ export function createInitialState(): GameState {
     autoDeployDrops: false,
     deployedUnits: [],
     hazardZones: [],
+    enemyBeacons: [],
     enemies: [],
     projectiles: [],
     directives: createEmptyDirectives(),
@@ -160,6 +161,7 @@ export function createInitialState(): GameState {
       lastConsolationScrap: 0,
       spawnQueue: [],
       nextSpawnDelayMs: 0,
+      nextBeaconDelayMs: 0,
     },
     stats: {
       lifetimeKills: 0,
@@ -201,6 +203,7 @@ function launchWave(state: GameState, targetWave: number): GameState {
     dropSlots: resetDrops,
     deployedUnits: [],
     hazardZones: [],
+    enemyBeacons: [],
     enemies: [],
     projectiles: [],
     mainShotCounter: 0,
@@ -215,6 +218,7 @@ function launchWave(state: GameState, targetWave: number): GameState {
       lastConsolationScrap: 0,
       spawnQueue: queue,
       nextSpawnDelayMs: 350,
+      nextBeaconDelayMs: safeWave >= 2 ? 5200 : 999999,
     },
   };
 }

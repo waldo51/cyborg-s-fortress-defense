@@ -11,6 +11,7 @@ import {
 import { isPointInDetectorBeam } from '../engine/selectors';
 import type {
   DeployedUnitEntity,
+  EnemyBeaconEntity,
   EnemyEntity,
   GameEvent,
   GameState,
@@ -152,6 +153,14 @@ export class CanvasRenderer {
       const unit = state.deployedUnits[i];
       if (unit) {
         this.drawDeployedUnit(ctx, unit);
+      }
+    }
+
+    // 5.5 Shootable Human Stratagem Beacons (Hellpods & Eagle Airstrikes)
+    for (let i = 0; i < state.enemyBeacons.length; i++) {
+      const beacon = state.enemyBeacons[i];
+      if (beacon) {
+        this.drawEnemyBeacon(ctx, beacon);
       }
     }
 
@@ -481,10 +490,14 @@ export class CanvasRenderer {
       maxDist = Math.min(maxDist, -originY / dirY);
     }
 
+    // Raycast against nearest intersected enemy or shootable Stratagem Beacon
     let hitEnemy = false;
-    for (let i = 0; i < state.enemies.length; i++) {
-      const e = state.enemies[i];
-      if (!e || e.hp <= 0) continue;
+    const targets: Array<{ x: number; y: number; radius: number }> = [
+      ...state.enemies.filter((e) => e.hp > 0),
+      ...state.enemyBeacons.filter((b) => b.hp > 0),
+    ];
+    for (let i = 0; i < targets.length; i++) {
+      const e = targets[i]!;
       const toEx = e.x - originX;
       const toEy = e.y - originY;
       const proj = toEx * dirX + toEy * dirY;
@@ -867,6 +880,87 @@ export class CanvasRenderer {
     ctx.fillRect(-barW / 2, barY + 5, barW, 2);
     ctx.fillStyle = '#38BDF8';
     ctx.fillRect(-barW / 2, barY + 5, barW * lifeRatio, 2);
+
+    ctx.restore();
+  }
+
+  private drawEnemyBeacon(ctx: CanvasRenderingContext2D, b: EnemyBeaconEntity): void {
+    const isEagle = b.beaconType === 'eagle_airstrike';
+    const primary = isEagle ? '#FACC15' : '#38BDF8';
+    const glowRgba = isEagle ? 'rgba(250, 204, 21, 0.25)' : 'rgba(56, 189, 248, 0.25)';
+    const countdownRatio = Math.max(0, Math.min(1, b.countdownMs / b.maxCountdownMs));
+    const pulse = 0.75 + Math.sin(this.animTimeSec * 12) * 0.25;
+
+    ctx.save();
+
+    // Eagle Airstrike horizontal strafing danger corridor
+    if (isEagle) {
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.1)';
+      ctx.fillRect(0, b.y - 22, ARENA_WIDTH, 44);
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.45)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([8, 6]);
+      ctx.beginPath();
+      ctx.moveTo(0, b.y - 22);
+      ctx.lineTo(ARENA_WIDTH, b.y - 22);
+      ctx.moveTo(0, b.y + 22);
+      ctx.lineTo(ARENA_WIDTH, b.y + 22);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Iconic vertical orbital light pillar shooting to the sky!
+    ctx.fillStyle = glowRgba;
+    ctx.fillRect(b.x - 6, 0, 12, b.y);
+    ctx.fillStyle = primary;
+    ctx.globalAlpha = 0.75 * pulse;
+    ctx.fillRect(b.x - 1.8, 0, 3.6, b.y);
+    ctx.globalAlpha = 1;
+
+    // Shrinking countdown outer ring
+    ctx.strokeStyle = primary;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(
+      b.x,
+      b.y,
+      b.radius + 6,
+      -Math.PI / 2,
+      -Math.PI / 2 + Math.PI * 2 * countdownRatio,
+    );
+    ctx.stroke();
+
+    // Stratagem orb core
+    ctx.fillStyle = '#0F172A';
+    ctx.strokeStyle = primary;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.radius * 0.68, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = primary;
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Overhead HP bar
+    const hpRatio = Math.max(0, Math.min(1, b.hp / b.maxHp));
+    const barW = 36;
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.9)';
+    ctx.fillRect(b.x - barW / 2, b.y - b.radius - 13, barW, 4);
+    ctx.fillStyle = primary;
+    ctx.fillRect(b.x - barW / 2, b.y - b.radius - 13, barW * hpRatio, 4);
+
+    // Tactical countdown label
+    ctx.font = '800 8.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#020617';
+    const secs = (Math.max(0, b.countdownMs) / 1000).toFixed(1);
+    const label = isEagle ? `EAGLE ${secs}s` : `POD ${secs}s`;
+    ctx.fillText(label, b.x + 1, b.y + b.radius + 13);
+    ctx.fillStyle = primary;
+    ctx.fillText(label, b.x, b.y + b.radius + 12);
 
     ctx.restore();
   }

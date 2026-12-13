@@ -47,6 +47,19 @@ class SoundFXController {
         case 'ARC_STRUCK':
           this.playArcZap();
           break;
+        case 'BEACON_SPAWNED':
+          this.playBeaconAlert(ev.beaconType === 'eagle_airstrike');
+          break;
+        case 'BEACON_DESTROYED':
+          this.playBeaconJammed();
+          break;
+        case 'HELLPOD_LANDED':
+          this.playHellpodImpact();
+          break;
+        case 'EAGLE_STRAFED':
+          this.playEagleStrafe();
+          this.vibrate([20, 25, 20]);
+          break;
         case 'DROP_LANDED':
           this.playOrbitalDropImpact();
           if (ev.dropType === 'factory_strider') {
@@ -185,6 +198,33 @@ class SoundFXController {
   private playArcZap(): void {
     this.playTone('sawtooth', 1400, 620, 0.07, 0.045);
     this.playTone('sine', 960, 1850, 0.05, 0.03, 0.02);
+  }
+
+  private playBeaconAlert(isEagle: boolean): void {
+    if (isEagle) {
+      this.playTone('square', 980, 1120, 0.08, 0.05, 0);
+      this.playTone('square', 1120, 1320, 0.09, 0.05, 0.1);
+    } else {
+      this.playTone('triangle', 740, 880, 0.08, 0.045, 0);
+      this.playTone('triangle', 880, 740, 0.08, 0.045, 0.1);
+    }
+  }
+
+  private playBeaconJammed(): void {
+    this.playTone('sine', 620, 980, 0.07, 0.055, 0);
+    this.playTone('sine', 980, 1420, 0.11, 0.055, 0.06);
+  }
+
+  private playHellpodImpact(): void {
+    this.playTone('sine', 950, 160, 0.14, 0.05, 0);
+    this.playTone('sawtooth', 140, 42, 0.22, 0.09, 0.12);
+  }
+
+  private playEagleStrafe(): void {
+    this.playTone('sawtooth', 620, 140, 0.35, 0.08, 0);
+    this.playTone('triangle', 150, 42, 0.14, 0.09, 0.08);
+    this.playTone('triangle', 150, 42, 0.14, 0.09, 0.18);
+    this.playTone('triangle', 150, 42, 0.16, 0.09, 0.28);
   }
 
   private playCritPing(): void {

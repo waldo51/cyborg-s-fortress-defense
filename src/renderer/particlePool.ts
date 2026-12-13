@@ -42,6 +42,21 @@ interface DropshipEffect {
   isHeavy: boolean;
 }
 
+interface HellpodEffect {
+  active: boolean;
+  x: number;
+  targetY: number;
+  elapsed: number;
+  duration: number;
+}
+
+interface EagleFlybyEffect {
+  active: boolean;
+  y: number;
+  elapsed: number;
+  duration: number;
+}
+
 interface BattleScar {
   active: boolean;
   x: number;
@@ -75,6 +90,8 @@ const SPARK_POOL_SIZE = 320;
 const RING_POOL_SIZE = 64;
 const BEAM_POOL_SIZE = 12;
 const DROPSHIP_POOL_SIZE = 6;
+const HELLPOD_POOL_SIZE = 6;
+const EAGLE_POOL_SIZE = 4;
 const SCAR_POOL_SIZE = 48;
 const ARC_POOL_SIZE = 24;
 const TEXT_POOL_SIZE = 72;
@@ -84,6 +101,8 @@ export class ParticlePool {
   private readonly rings: RingEffect[];
   private readonly beams: DropBeamEffect[];
   private readonly dropships: DropshipEffect[];
+  private readonly hellpods: HellpodEffect[];
+  private readonly eagles: EagleFlybyEffect[];
   private readonly scars: BattleScar[];
   private readonly arcs: ArcEffect[];
   private readonly texts: FloatingText[];
@@ -91,6 +110,8 @@ export class ParticlePool {
   private ringCursor = 0;
   private beamCursor = 0;
   private dropshipCursor = 0;
+  private hellpodCursor = 0;
+  private eagleCursor = 0;
   private scarCursor = 0;
   private arcCursor = 0;
   private textCursor = 0;
@@ -138,6 +159,21 @@ export class ParticlePool {
       isHeavy: false,
     }));
 
+    this.hellpods = Array.from({ length: HELLPOD_POOL_SIZE }, () => ({
+      active: false,
+      x: 200,
+      targetY: 280,
+      elapsed: 0,
+      duration: 0.34,
+    }));
+
+    this.eagles = Array.from({ length: EAGLE_POOL_SIZE }, () => ({
+      active: false,
+      y: 300,
+      elapsed: 0,
+      duration: 0.58,
+    }));
+
     this.scars = Array.from({ length: SCAR_POOL_SIZE }, () => ({
       active: false,
       x: 0,
@@ -173,6 +209,8 @@ export class ParticlePool {
     for (let i = 0; i < this.rings.length; i++) this.rings[i]!.active = false;
     for (let i = 0; i < this.beams.length; i++) this.beams[i]!.active = false;
     for (let i = 0; i < this.dropships.length; i++) this.dropships[i]!.active = false;
+    for (let i = 0; i < this.hellpods.length; i++) this.hellpods[i]!.active = false;
+    for (let i = 0; i < this.eagles.length; i++) this.eagles[i]!.active = false;
     for (let i = 0; i < this.scars.length; i++) this.scars[i]!.active = false;
     for (let i = 0; i < this.arcs.length; i++) this.arcs[i]!.active = false;
     for (let i = 0; i < this.texts.length; i++) this.texts[i]!.active = false;
@@ -320,6 +358,71 @@ export class ParticlePool {
           break;
         }
 
+        case 'BEACON_DESTROYED': {
+          const isEagle = ev.beaconType === 'eagle_airstrike';
+          this.spawnRing(ev.x, ev.y, 44, 0.32, isEagle ? '#FACC15' : '#38BDF8');
+          for (let j = 0; j < 18; j++) {
+            const angle = Math.random() * Math.PI * 2;
+            const speed = 55 + Math.random() * 130;
+            this.spawnSpark(
+              ev.x,
+              ev.y,
+              Math.cos(angle) * speed,
+              Math.sin(angle) * speed,
+              0.24 + Math.random() * 0.22,
+              2.6,
+              j % 2 === 0 ? '#38BDF8' : '#FACC15',
+            );
+          }
+          this.spawnText(
+            ev.x,
+            ev.y - 18,
+            isEagle ? `+${ev.scrap} EAGLE JAMMED!` : `+${ev.scrap} POD JAMMED!`,
+            '#FDE047',
+            11.5,
+            1.05,
+          );
+          break;
+        }
+
+        case 'HELLPOD_LANDED': {
+          this.spawnHellpod(ev.x, ev.y);
+          this.spawnScar(ev.x, ev.y, 24, true, 11);
+          this.spawnRing(ev.x, ev.y, 52, 0.38, '#38BDF8');
+          for (let j = 0; j < 16; j++) {
+            const angle = Math.random() * Math.PI * 2;
+            const speed = 50 + Math.random() * 120;
+            this.spawnSpark(
+              ev.x,
+              ev.y,
+              Math.cos(angle) * speed,
+              Math.sin(angle) * speed,
+              0.24 + Math.random() * 0.22,
+              2.6,
+              j % 2 === 0 ? '#FACC15' : '#38BDF8',
+            );
+          }
+          this.spawnText(ev.x, ev.y - 24, 'HELLPOD IMPACT!', '#38BDF8', 11, 0.95);
+          break;
+        }
+
+        case 'EAGLE_STRAFED': {
+          this.spawnEagleFlyby(ev.y);
+          for (const bx of [65, 155, 245, 335]) {
+            this.spawnScar(bx, ev.y, 22, true, 10);
+            this.spawnRing(bx, ev.y, 44, 0.36, '#F97316');
+          }
+          this.spawnText(
+            ARENA_WIDTH / 2,
+            ev.y - 24,
+            `EAGLE STRAFE! -${ev.damageToWall} WALL`,
+            '#FACC15',
+            12,
+            1.1,
+          );
+          break;
+        }
+
         case 'ENEMY_KILLED': {
           const isBoss = ev.enemyType === 'orbital_commander';
           this.spawnScar(ev.x, ev.y, isBoss ? 28 : 11, isBoss, isBoss ? 14 : 8);
@@ -386,6 +489,20 @@ export class ParticlePool {
       if (!d.active) continue;
       d.elapsed += safeDt;
       if (d.elapsed >= d.duration) d.active = false;
+    }
+
+    for (let i = 0; i < this.hellpods.length; i++) {
+      const h = this.hellpods[i]!;
+      if (!h.active) continue;
+      h.elapsed += safeDt;
+      if (h.elapsed >= h.duration) h.active = false;
+    }
+
+    for (let i = 0; i < this.eagles.length; i++) {
+      const e = this.eagles[i]!;
+      if (!e.active) continue;
+      e.elapsed += safeDt;
+      if (e.elapsed >= e.duration) e.active = false;
     }
 
     for (let i = 0; i < this.sparks.length; i++) {
@@ -537,11 +654,21 @@ export class ParticlePool {
     }
     ctx.globalAlpha = 1;
 
-    // 2.5 Swooping Automaton Dropships overhead
+    // 2.5 Swooping Automaton Dropships, Plunging Hellpods & Screaming Eagle Jets
     for (let i = 0; i < this.dropships.length; i++) {
       const d = this.dropships[i]!;
       if (!d.active) continue;
       this.drawDropship(ctx, d);
+    }
+    for (let i = 0; i < this.hellpods.length; i++) {
+      const h = this.hellpods[i]!;
+      if (!h.active) continue;
+      this.drawHellpod(ctx, h);
+    }
+    for (let i = 0; i < this.eagles.length; i++) {
+      const e = this.eagles[i]!;
+      if (!e.active) continue;
+      this.drawEagleFlyby(ctx, e);
     }
 
     // 3. Floating damage & scrap numbers
@@ -628,6 +755,77 @@ export class ParticlePool {
     ctx.restore();
   }
 
+  private drawHellpod(ctx: CanvasRenderingContext2D, h: HellpodEffect): void {
+    const t = Math.max(0, Math.min(1, h.elapsed / h.duration));
+    const y = h.targetY * Math.min(1, t / 0.55);
+    const alpha = t > 0.55 ? 1 - (t - 0.55) / 0.45 : 1;
+
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, alpha);
+    // Fiery re-entry streak
+    ctx.fillStyle = 'rgba(250, 204, 21, 0.45)';
+    ctx.fillRect(h.x - 5, Math.max(0, y - 90), 10, Math.min(90, y));
+    ctx.fillStyle = '#E0F2FE';
+    ctx.fillRect(h.x - 2, Math.max(0, y - 55), 4, Math.min(55, y));
+
+    // Metallic Hellpod capsule
+    ctx.fillStyle = '#1E293B';
+    ctx.strokeStyle = '#FACC15';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(h.x, y + 10);
+    ctx.lineTo(h.x + 8, y - 4);
+    ctx.lineTo(h.x + 6, y - 16);
+    ctx.lineTo(h.x - 6, y - 16);
+    ctx.lineTo(h.x - 8, y - 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawEagleFlyby(ctx: CanvasRenderingContext2D, e: EagleFlybyEffect): void {
+    const t = Math.max(0, Math.min(1, e.elapsed / e.duration));
+    const x = -70 + (ARENA_WIDTH + 140) * t;
+
+    ctx.save();
+    // Glowing twin afterburner contrails across the lane
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(Math.max(0, x - 160), e.y - 6);
+    ctx.lineTo(x - 16, e.y - 6);
+    ctx.moveTo(Math.max(0, x - 160), e.y + 6);
+    ctx.lineTo(x - 16, e.y + 6);
+    ctx.stroke();
+
+    // Swept-wing Super-Earth Eagle Fighter Jet
+    ctx.translate(x, e.y);
+    ctx.fillStyle = '#1E3A8A';
+    ctx.strokeStyle = '#FACC15';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(26, 0);
+    ctx.lineTo(2, -8);
+    ctx.lineTo(-14, -26);
+    ctx.lineTo(-22, -22);
+    ctx.lineTo(-14, -6);
+    ctx.lineTo(-24, -4);
+    ctx.lineTo(-24, 4);
+    ctx.lineTo(-14, 6);
+    ctx.lineTo(-22, 22);
+    ctx.lineTo(-14, 26);
+    ctx.lineTo(2, 8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Cockpit canopy
+    ctx.fillStyle = '#38BDF8';
+    ctx.fillRect(4, -2.5, 10, 5);
+    ctx.restore();
+  }
+
   private spawnSpark(
     x: number,
     y: number,
@@ -689,6 +887,25 @@ export class ParticlePool {
     d.elapsed = 0;
     d.duration = isHeavy ? 1.55 : 1.25;
     d.isHeavy = isHeavy;
+  }
+
+  private spawnHellpod(x: number, targetY: number): void {
+    const h = this.hellpods[this.hellpodCursor]!;
+    this.hellpodCursor = (this.hellpodCursor + 1) % HELLPOD_POOL_SIZE;
+    h.active = true;
+    h.x = x;
+    h.targetY = targetY;
+    h.elapsed = 0;
+    h.duration = 0.34;
+  }
+
+  private spawnEagleFlyby(y: number): void {
+    const e = this.eagles[this.eagleCursor]!;
+    this.eagleCursor = (this.eagleCursor + 1) % EAGLE_POOL_SIZE;
+    e.active = true;
+    e.y = y;
+    e.elapsed = 0;
+    e.duration = 0.58;
   }
 
   private spawnScar(

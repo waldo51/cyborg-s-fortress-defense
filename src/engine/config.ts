@@ -47,6 +47,21 @@ export const DETECTOR_SWEEP_SPEED_RAD_PER_SEC = 0.42;
 export const DETECTOR_HALF_CONE_RAD = (9 * Math.PI) / 180;
 export const DETECTOR_CRIT_BONUS = 0.25;
 
+export const ENEMY_BEACON_CONFIG = {
+  maxActiveBeacons: 2,
+  hellpodMinWave: 2,
+  eagleMinWave: 3,
+  radius: 16,
+  hellpodCountdownMs: 3400,
+  eagleCountdownMs: 3600,
+  hellpodBaseHp: 65,
+  eagleBaseHp: 85,
+  hellpodBaseBounty: 14,
+  eagleBaseBounty: 22,
+  eagleWallBaseDamage: 38,
+  eagleUnitBaseDamage: 120,
+} as const;
+
 export interface PlanetSectorConfig {
   readonly id: PlanetSectorId;
   readonly name: string;

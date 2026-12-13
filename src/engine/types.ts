@@ -7,6 +7,21 @@ export type PlanetSectorId =
   | 'cyberstan_forge'
   | 'menkent_scorched';
 
+export type EnemyBeaconType = 'hellpod_reinforcement' | 'eagle_airstrike';
+
+export interface EnemyBeaconEntity {
+  readonly id: string;
+  readonly beaconType: EnemyBeaconType;
+  readonly x: number;
+  readonly y: number;
+  readonly radius: number;
+  hp: number;
+  readonly maxHp: number;
+  countdownMs: number;
+  readonly maxCountdownMs: number;
+  readonly scrapBounty: number;
+}
+
 export type EnemyType =
   | 'drop_trooper'
   | 'shield_breacher'
@@ -224,6 +239,7 @@ export interface WaveState {
   lastConsolationScrap: number;
   spawnQueue: WaveQueueItem[];
   nextSpawnDelayMs: number;
+  nextBeaconDelayMs: number;
 }
 
 export interface GameStats {
@@ -260,6 +276,7 @@ export interface GameState {
   autoDeployDrops: boolean;
   deployedUnits: DeployedUnitEntity[];
   hazardZones: HazardZoneEntity[];
+  enemyBeacons: EnemyBeaconEntity[];
   enemies: EnemyEntity[];
   projectiles: ProjectileEntity[];
   directives: Record<DirectiveId, number>;
@@ -337,6 +354,32 @@ export type GameEvent =
   | {
       type: 'ARC_STRUCK';
       points: Vector2D[];
+    }
+  | {
+      type: 'BEACON_SPAWNED';
+      beaconId: string;
+      beaconType: EnemyBeaconType;
+      x: number;
+      y: number;
+    }
+  | {
+      type: 'BEACON_DESTROYED';
+      beaconId: string;
+      beaconType: EnemyBeaconType;
+      x: number;
+      y: number;
+      scrap: number;
+    }
+  | {
+      type: 'HELLPOD_LANDED';
+      x: number;
+      y: number;
+      squadSize: number;
+    }
+  | {
+      type: 'EAGLE_STRAFED';
+      y: number;
+      damageToWall: number;
     }
   | {
       type: 'DROP_LANDED';

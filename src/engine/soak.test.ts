@@ -19,6 +19,13 @@ function assertStateInvariants(state: GameState): void {
   expect(state.wall.hp).toBeLessThanOrEqual(state.wall.maxHp + 1e-6);
   expect(Number.isFinite(state.aim.aimAngleRad)).toBe(true);
   expect(state.hazardZones.length).toBeLessThanOrEqual(6);
+  expect(state.enemyBeacons.length).toBeLessThanOrEqual(2);
+
+  for (const b of state.enemyBeacons) {
+    expect(Number.isFinite(b.x)).toBe(true);
+    expect(Number.isFinite(b.y)).toBe(true);
+    expect(b.hp).toBeGreaterThan(0);
+  }
 
   for (const e of state.enemies) {
     expect(Number.isFinite(e.x)).toBe(true);
