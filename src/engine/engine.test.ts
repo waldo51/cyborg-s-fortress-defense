@@ -615,5 +615,38 @@ describe('Cyborg’s Fortress Defense Pure Engine', () => {
 
       expect(runScenario()).toEqual(runScenario());
     });
+
+    it('cycles speed multipliers 1x -> 2x -> 3x -> 5x -> 1x and sub-steps 5x accurately', () => {
+      let state = createInitialState();
+      expect(state.speedMultiplier).toBe(1);
+      state = gameReducer(state, { type: 'TOGGLE_SPEED' });
+      expect(state.speedMultiplier).toBe(2);
+      state = gameReducer(state, { type: 'TOGGLE_SPEED' });
+      expect(state.speedMultiplier).toBe(3);
+      state = gameReducer(state, { type: 'TOGGLE_SPEED' });
+      expect(state.speedMultiplier).toBe(5);
+      state = gameReducer(state, { type: 'TOGGLE_SPEED' });
+      expect(state.speedMultiplier).toBe(1);
+
+      // Verify 1 frame of 50ms at 5x (250ms sim) equals 5 frames of 50ms at 1x
+      let base = createInitialState();
+      base = gameReducer(base, { type: 'START_WAVE' });
+      base = {
+        ...base,
+        wave: { ...base.wave, spawnQueue: [], totalEnemiesInWave: 1, enemiesSpawnedCount: 1 },
+        enemies: [makeEnemy({ id: 'e_speed', x: 50, y: 100, speed: 100, hp: 500 })],
+      };
+
+      const fiveXState = { ...base, speedMultiplier: 5 as const };
+      const after5x = stepSimulation(fiveXState, 50, () => 0.9).state;
+
+      let after1x = base;
+      for (let i = 0; i < 5; i++) {
+        after1x = stepSimulation(after1x, 50, () => 0.9).state;
+      }
+
+      expect(after5x.enemies[0]?.y).toBeCloseTo(after1x.enemies[0]?.y ?? 0, 5);
+      expect(after5x.stats.totalShotsFired).toBe(after1x.stats.totalShotsFired);
+    });
   });
 });

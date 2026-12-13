@@ -3,6 +3,7 @@ import type {
   DirectiveId,
   DropUnitType,
   EnemyType,
+  SpeedMultiplier,
   TurretEvolutionId,
   TurretPriority,
   TurretSlotIndex,
@@ -28,6 +29,8 @@ export const AIM_MAX_RAD = (AIM_MAX_DEG * Math.PI) / 180;
 export const DEFAULT_AIM_RAD = -Math.PI / 2;
 
 export const MAX_TICK_DT_MS = 50;
+export const MAX_SIM_SUBSTEP_MS = 50;
+export const SPEED_MULTIPLIERS: readonly SpeedMultiplier[] = [1, 2, 3, 5] as const;
 export const TURRET_TURN_RATE_RAD_PER_SEC = Math.PI * 3; // 540 deg/s snappy tracking
 export const TURRET_FIRE_CONE_RAD = (16 * Math.PI) / 180;
 

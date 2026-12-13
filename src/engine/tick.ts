@@ -7,6 +7,7 @@ import {
   MAIN_TOWER_CONFIG,
   MAIN_TOWER_MUZZLE_Y,
   MAIN_TOWER_X,
+  MAX_SIM_SUBSTEP_MS,
   MAX_TICK_DT_MS,
   TURRET_ARCHETYPES,
   TURRET_FIRE_CONE_RAD,
@@ -366,7 +367,33 @@ export function stepSimulation(
     return { state: initialState, events: [] };
   }
 
-  const dtMs = Math.min(rawDtMs, MAX_TICK_DT_MS) * initialState.speedMultiplier;
+  const totalDtMs = Math.min(rawDtMs, MAX_TICK_DT_MS) * initialState.speedMultiplier;
+  if (totalDtMs <= MAX_SIM_SUBSTEP_MS) {
+    return stepSingleSubstep(initialState, totalDtMs, rng);
+  }
+
+  let currentState = initialState;
+  const allEvents: GameEvent[] = [];
+  let remainingMs = totalDtMs;
+
+  while (remainingMs > 1e-6 && currentState.phase === 'playing') {
+    const sliceMs = Math.min(remainingMs, MAX_SIM_SUBSTEP_MS);
+    remainingMs -= sliceMs;
+    const res = stepSingleSubstep(currentState, sliceMs, rng);
+    currentState = res.state;
+    if (res.events.length > 0) {
+      allEvents.push(...res.events);
+    }
+  }
+
+  return { state: currentState, events: allEvents };
+}
+
+function stepSingleSubstep(
+  initialState: GameState,
+  dtMs: number,
+  rng: () => number,
+): { state: GameState; events: GameEvent[] } {
   const dtSec = dtMs / 1000;
 
   const clonedSlots = initialState.turretSlots.map((slot) => ({

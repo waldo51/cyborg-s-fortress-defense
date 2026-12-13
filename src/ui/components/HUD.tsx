@@ -86,10 +86,14 @@ export function HUD({ state, dispatch, onOpenSettings }: HUDProps) {
             type="button"
             onClick={() => dispatch({ type: 'TOGGLE_SPEED' })}
             aria-label={`Game speed ${state.speedMultiplier}x`}
-            className={`flex h-8 min-w-[36px] items-center justify-center gap-0.5 rounded-md border font-mono text-xs font-bold transition ${
-              state.speedMultiplier === 2
-                ? 'border-red-500/80 bg-red-500/20 text-red-300'
-                : 'border-slate-700 bg-slate-800/80 text-slate-300 hover:bg-slate-800'
+            className={`flex h-8 min-w-[38px] items-center justify-center gap-0.5 rounded-md border font-mono text-xs font-bold transition ${
+              state.speedMultiplier === 5
+                ? 'border-red-500 bg-red-600/30 text-red-200 shadow-sm shadow-red-900/60'
+                : state.speedMultiplier === 3
+                  ? 'border-orange-500/80 bg-orange-500/20 text-orange-300'
+                  : state.speedMultiplier === 2
+                    ? 'border-amber-500/80 bg-amber-500/20 text-amber-300'
+                    : 'border-slate-700 bg-slate-800/80 text-slate-300 hover:bg-slate-800'
             }`}
           >
             <FastForward className="h-3 w-3" />

@@ -1,5 +1,7 @@
 export type GamePhase = 'idle' | 'playing' | 'paused' | 'wave_clear' | 'defeat';
 
+export type SpeedMultiplier = 1 | 2 | 3 | 5;
+
 export type EnemyType =
   | 'drop_trooper'
   | 'shield_breacher'
@@ -232,7 +234,7 @@ export interface GameState {
   readonly arenaHeight: number;
   phase: GamePhase;
   scrap: number;
-  speedMultiplier: 1 | 2;
+  speedMultiplier: SpeedMultiplier;
   nextEntityId: number;
   aim: {
     isAiming: boolean;

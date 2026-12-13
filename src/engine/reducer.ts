@@ -8,6 +8,7 @@ import {
   MAX_DIRECTIVE_RANK,
   MAX_UPGRADE_LEVEL,
   MULTI_SHOT_TIERS,
+  SPEED_MULTIPLIERS,
   TURRET_ARCHETYPES,
   TURRET_EVOLUTIONS,
 } from './config';
@@ -291,14 +292,17 @@ export function reduceWithEvents(
       return { state: launchWave(state, state.wave.currentWave), events: [] };
     }
 
-    case 'TOGGLE_SPEED':
+    case 'TOGGLE_SPEED': {
+      const idx = SPEED_MULTIPLIERS.indexOf(state.speedMultiplier);
+      const nextSpeed = SPEED_MULTIPLIERS[(idx + 1) % SPEED_MULTIPLIERS.length] ?? 1;
       return {
         state: {
           ...state,
-          speedMultiplier: state.speedMultiplier === 1 ? 2 : 1,
+          speedMultiplier: nextSpeed,
         },
         events: [],
       };
+    }
 
     case 'SET_PAUSED': {
       if (action.payload.paused) {
