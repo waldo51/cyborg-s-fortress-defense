@@ -49,6 +49,9 @@ class SoundFXController {
           break;
         case 'DROP_LANDED':
           this.playOrbitalDropImpact();
+          if (ev.dropType === 'factory_strider') {
+            this.playWarHorn();
+          }
           this.vibrate([25, 20, 40]);
           break;
         case 'ENEMY_HIT':
@@ -127,6 +130,23 @@ class SoundFXController {
     osc.stop(now + durationSec + 0.01);
   }
 
+  public playWarHorn(): void {
+    // Deep brassy 4-note Automaton war-march motif
+    this.playTone('sawtooth', 110, 108, 0.24, 0.085, 0);
+    this.playTone('triangle', 55, 54, 0.26, 0.09, 0);
+    this.playTone('sawtooth', 110, 108, 0.2, 0.08, 0.26);
+    this.playTone('sawtooth', 130.8, 128, 0.2, 0.085, 0.48);
+    this.playTone('sawtooth', 98, 92, 0.55, 0.1, 0.72);
+    this.playTone('triangle', 49, 46, 0.58, 0.1, 0.72);
+  }
+
+  public playVoxChirp(): void {
+    // Robotic Automaton binary transmission burst
+    this.playTone('square', 680, 920, 0.04, 0.03, 0);
+    this.playTone('square', 520, 440, 0.045, 0.03, 0.05);
+    this.playTone('square', 840, 620, 0.05, 0.028, 0.105);
+  }
+
   private playShot(isMainTower: boolean, unitType?: string): void {
     const ctx = this.getActiveContext();
     if (!ctx) return;
@@ -135,15 +155,19 @@ class SoundFXController {
     this.lastShotSoundAt = nowMs;
 
     if (isMainTower) {
-      this.playTone('sawtooth', 780, 210, 0.06, 0.04);
+      this.playTone('sawtooth', 720, 185, 0.062, 0.042);
     } else if (unitType === 'grenadier' || unitType === 'annihilator_tank') {
-      this.playTone('triangle', 240, 95, 0.095, 0.06);
+      this.playTone('triangle', 190, 68, 0.11, 0.07);
     } else if (unitType === 'rocket_devastator' || unitType === 'factory_strider') {
-      this.playTone('sawtooth', 300, 120, 0.11, 0.055);
-    } else if (unitType === 'hulk_scorcher' || unitType === 'hulk_juggernaut') {
-      this.playTone('square', 220, 88, 0.095, 0.055);
+      this.playTone('sawtooth', 240, 88, 0.12, 0.065);
+    } else if (
+      unitType === 'hulk_scorcher' ||
+      unitType === 'hulk_juggernaut' ||
+      unitType === 'shredder_autocannon'
+    ) {
+      this.playTone('square', 175, 72, 0.095, 0.06);
     } else {
-      this.playTone('square', 920, 360, 0.042, 0.028);
+      this.playTone('square', 860, 310, 0.042, 0.028);
     }
   }
 

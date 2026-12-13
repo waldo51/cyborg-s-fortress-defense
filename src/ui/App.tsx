@@ -1,9 +1,14 @@
 import { useState } from 'react';
 import { Award, Crosshair, Orbit, Play, RefreshCw, RotateCcw, Wrench } from 'lucide-react';
 import { soundFX } from '../audio/soundFX';
-import { DROP_UNIT_CONFIGS } from '../engine/config';
+import {
+  DROP_UNIT_CONFIGS,
+  getPlanetSectorForWave,
+  getSectorControlPercent,
+} from '../engine/config';
 import {
   formatCompactNumber,
+  getMissionEfficiencyRating,
   getUnclaimedDirectiveCount,
 } from '../engine/selectors';
 import type { DropUnitType } from '../engine/types';
@@ -69,10 +74,17 @@ export function App() {
   };
 
   const unlockedDrops = uiState.dropSlots.filter((d) => d.isUnlocked);
+  const activeSector = getPlanetSectorForWave(uiState.wave.currentWave);
+  const sectorControlPct = getSectorControlPercent(uiState.wave.currentWave);
+  const wallRatio =
+    uiState.wall.maxHp > 0 ? uiState.wall.hp / uiState.wall.maxHp : 0;
+  const missionGrade = getMissionEfficiencyRating(wallRatio);
 
   return (
-    <div className="fixed inset-0 flex w-full select-none items-center justify-center overflow-hidden bg-[#060B16]">
-      <div className="relative flex h-full w-full max-w-[460px] flex-col overflow-hidden bg-[#0F172A] shadow-2xl shadow-black/80 sm:border-x sm:border-slate-800/90">
+    <div className="fixed inset-0 flex w-full select-none items-center justify-center overflow-hidden bg-[#05060A]">
+      <div className="relative flex h-full w-full max-w-[460px] flex-col overflow-hidden bg-[#0B0D14] shadow-2xl shadow-black/90 sm:border-x sm:border-slate-800/90">
+        {/* Subtle Automaton Terminal CRT Scanlines */}
+        <div className="crt-scanlines pointer-events-none absolute inset-0 z-30" />
         {/* Zone 1: Top HUD Bar (56px) */}
         <HUD
           state={uiState}
@@ -178,72 +190,117 @@ export function App() {
           {/* Phase Overlays (leave UpgradeDrawer accessible below) */}
           {uiState.phase === 'idle' && (
             <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center p-4">
-              <div className="pointer-events-auto w-full max-w-[320px] rounded-xl border border-red-500/50 bg-slate-950/90 p-5 text-center shadow-2xl backdrop-blur">
-                <div className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-red-400">
-                  AUTOMATON COLLECTIVE OUTPOST
-                </div>
-                <h1 className="mt-1 font-mono text-lg font-extrabold uppercase tracking-wide text-slate-100">
-                  Cyborg’s Fortress Defense
-                </h1>
-                <p className="mt-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-slate-300">
-                  DEFEND THE FABRICATOR WALL
-                </p>
+              <div className="clip-chamfer pointer-events-auto w-full max-w-[330px] border border-red-600/70 bg-[#0B0D14]/95 shadow-2xl shadow-red-950/60 backdrop-blur">
+                <div className="hazard-stripe h-2 w-full border-b border-red-600/50" />
+                <div className="p-4 text-center">
+                  <div className="font-mono text-[9.5px] font-extrabold uppercase tracking-[0.22em] text-red-400">
+                    {activeSector.sectorCode}
+                  </div>
+                  <h1 className="mt-1 font-mono text-lg font-black uppercase tracking-wider text-slate-100">
+                    Cyborg’s Fortress Defense
+                  </h1>
+                  <div className="mt-1 inline-block border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-widest text-amber-300">
+                    {activeSector.name}
+                  </div>
+                  <p className="mt-2 font-mono text-[10px] leading-snug text-slate-300">
+                    {activeSector.dispatchQuote}
+                  </p>
 
-                <button
-                  type="button"
-                  onClick={handleDeployWave}
-                  className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-red-600 px-4 py-3 font-mono text-xs font-extrabold uppercase tracking-wider text-white shadow-lg shadow-red-900/50 transition hover:bg-red-500 active:scale-[0.98]"
-                >
-                  <Play className="h-4 w-4 fill-current" />
-                  DEPLOY WAVE {uiState.wave.currentWave}
-                </button>
+                  {/* Galactic Frontline Control Bar */}
+                  <div className="mt-3 border border-slate-800 bg-black/50 p-2 font-mono">
+                    <div className="flex items-center justify-between text-[9px] font-bold uppercase">
+                      <span className="text-slate-400">SECTOR DEFENSE</span>
+                      <span className="text-red-400">{sectorControlPct.toFixed(1)}%</span>
+                    </div>
+                    <div className="mt-1 h-1.5 w-full overflow-hidden bg-slate-900">
+                      <div
+                        className="h-full bg-red-600"
+                        style={{ width: `${sectorControlPct}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleDeployWave}
+                    className="clip-chamfer-sm mt-3.5 flex w-full items-center justify-center gap-2 bg-red-600 px-4 py-3 font-mono text-xs font-black uppercase tracking-widest text-white shadow-lg shadow-red-950/70 transition hover:bg-red-500 active:scale-[0.98]"
+                  >
+                    <Play className="h-4 w-4 fill-current" />
+                    DEPLOY WAVE {uiState.wave.currentWave}
+                  </button>
+                </div>
               </div>
             </div>
           )}
 
           {uiState.phase === 'wave_clear' && (
             <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center p-4">
-              <div className="pointer-events-auto w-full max-w-[330px] rounded-xl border border-emerald-500/50 bg-slate-950/95 p-4 text-center shadow-2xl backdrop-blur">
-                <div className="mx-auto mb-2 flex h-10 w-10 items-center justify-center rounded-full border border-emerald-500/50 bg-emerald-500/15 text-emerald-400">
-                  <Award className="h-5 w-5" />
+              <div className="clip-chamfer pointer-events-auto w-full max-w-[336px] border border-amber-500/60 bg-[#0B0D14]/95 shadow-2xl backdrop-blur">
+                <div className="hazard-stripe flex items-center justify-between border-b border-amber-500/40 px-3 py-1 font-mono text-[9px] font-black uppercase tracking-widest text-amber-200">
+                  <span>COLLECTIVE MISSION REPORT</span>
+                  <span>{activeSector.name}</span>
                 </div>
-                <h2 className="font-mono text-sm font-extrabold uppercase tracking-wider text-emerald-400">
-                  WAVE {uiState.wave.currentWave} THREAT NEUTRALIZED
-                </h2>
-                <p className="mt-1 font-mono text-[10px] uppercase tracking-wide text-slate-300">
-                  COLLECTING SCRAP FOR COLLECTIVE EFFICIENCY
-                </p>
+                <div className="p-4 text-center">
+                  <div className="flex items-center justify-center gap-3">
+                    <div className="flex h-10 w-10 items-center justify-center border border-amber-400/70 bg-amber-500/15 font-mono text-xl font-black text-amber-300">
+                      {missionGrade.grade}
+                    </div>
+                    <div className="text-left font-mono">
+                      <div className="flex items-center gap-1 text-xs font-black uppercase tracking-wider text-emerald-400">
+                        <Award className="h-3.5 w-3.5" />
+                        WAVE {uiState.wave.currentWave} SECURED
+                      </div>
+                      <div className="text-[9.5px] font-bold uppercase text-slate-300">
+                        {missionGrade.label}
+                      </div>
+                    </div>
+                  </div>
 
-                <div className="mt-3 grid grid-cols-3 gap-1.5 rounded-lg border border-slate-800 bg-slate-900/90 p-2 font-mono">
-                  <div>
-                    <div className="text-[9px] uppercase text-slate-400">Kills</div>
-                    <div className="text-xs font-extrabold text-slate-100">
-                      {uiState.wave.enemiesKilledThisWave}
+                  <div className="mt-3 grid grid-cols-3 gap-1.5 border border-slate-800 bg-black/50 p-2 font-mono">
+                    <div>
+                      <div className="text-[8.5px] uppercase text-slate-400">Hostiles</div>
+                      <div className="text-xs font-extrabold text-slate-100">
+                        {uiState.wave.enemiesKilledThisWave}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[8.5px] uppercase text-slate-400">Quota Bonus</div>
+                      <div className="flex items-center justify-center gap-0.5 text-xs font-extrabold text-amber-300">
+                        <Wrench className="h-3 w-3" />+
+                        {formatCompactNumber(uiState.wave.lastWaveClearBonus)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[8.5px] uppercase text-slate-400">Reclaimed</div>
+                      <div className="text-xs font-extrabold text-amber-300">
+                        +{formatCompactNumber(uiState.wave.scrapEarnedThisWave)}
+                      </div>
                     </div>
                   </div>
-                  <div>
-                    <div className="text-[9px] uppercase text-slate-400">Clear Bonus</div>
-                    <div className="flex items-center justify-center gap-0.5 text-xs font-extrabold text-amber-300">
-                      <Wrench className="h-3 w-3" />+
-                      {formatCompactNumber(uiState.wave.lastWaveClearBonus)}
+
+                  {/* Galactic Frontline Progress */}
+                  <div className="mt-2.5 border border-slate-800/90 bg-black/40 px-2.5 py-1.5 font-mono">
+                    <div className="flex items-center justify-between text-[9px] font-bold uppercase">
+                      <span className="text-slate-400">SECTOR CONTROL</span>
+                      <span className="text-red-400">{sectorControlPct.toFixed(1)}%</span>
+                    </div>
+                    <div className="mt-1 h-1.5 w-full overflow-hidden bg-slate-900">
+                      <div
+                        className="h-full bg-red-600 transition-[width] duration-300"
+                        style={{ width: `${sectorControlPct}%` }}
+                      />
                     </div>
                   </div>
-                  <div>
-                    <div className="text-[9px] uppercase text-slate-400">Wave Total</div>
-                    <div className="text-xs font-extrabold text-amber-300">
-                      +{formatCompactNumber(uiState.wave.scrapEarnedThisWave)}
-                    </div>
-                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleAdvanceWave}
+                    className="clip-chamfer-sm mt-3.5 flex w-full items-center justify-center gap-2 bg-red-600 px-4 py-2.5 font-mono text-xs font-black uppercase tracking-widest text-white shadow-lg shadow-red-950/60 transition hover:bg-red-500 active:scale-[0.98]"
+                  >
+                    <Play className="h-4 w-4 fill-current" />
+                    DEPLOY WAVE {uiState.wave.currentWave + 1}
+                  </button>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={handleAdvanceWave}
-                  className="mt-3.5 flex w-full items-center justify-center gap-2 rounded-lg bg-red-600 px-4 py-2.5 font-mono text-xs font-extrabold uppercase tracking-wider text-white shadow-lg shadow-red-900/50 transition hover:bg-red-500 active:scale-[0.98]"
-                >
-                  <Play className="h-4 w-4 fill-current" />
-                  NEXT WAVE ({uiState.wave.currentWave + 1})
-                </button>
               </div>
             </div>
           )}

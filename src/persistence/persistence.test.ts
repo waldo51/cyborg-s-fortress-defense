@@ -120,4 +120,74 @@ describe('Persistence layer, sync mirror & v1->v2 migration', () => {
     expect(reimported?.scrap).toBe(320);
     expect(importProgressJson('{not valid json')).toBeNull();
   });
+
+  it('migrates frozen v2 and v3 (poc-final) save snapshots without losing upgrades, directives, or evolutions', () => {
+    const frozenV2 = {
+      schemaVersion: 2,
+      scrap: 8400,
+      currentWave: 12,
+      highestWave: 11,
+      mainTowerUpgrades: {
+        damageLevel: 15,
+        fireRateLevel: 22,
+        speedLevel: 8,
+        critLevel: 6,
+        multiShotLevel: 3,
+      },
+      turretSlots: [
+        {
+          slotIndex: 0,
+          unitType: 'scout_marauder',
+          isUnlocked: true,
+          level: 10,
+          damageLevel: 4,
+          fireRateLevel: 4,
+          rangeLevel: 4,
+          targetingPriority: 'nearest_to_wall',
+        },
+      ],
+      dropSlots: [
+        { dropType: 'berserker_pod', isUnlocked: true, level: 4 },
+        { dropType: 'hulk_juggernaut', isUnlocked: true, level: 2 },
+      ],
+      wallUpgrades: { levelHp: 5, levelArmor: 3, levelRegen: 2 },
+      settings: { alwaysAutoFire: true, soundMuted: false },
+      lifetimeStats: {
+        lifetimeKills: 610,
+        lifetimeScrapEarned: 29000,
+        totalShotsFired: 9400,
+        totalDamageDealt: 184000,
+        totalDropsDeployed: 11,
+      },
+      lastSavedAt: 1730000000000,
+    };
+
+    const migratedV2 = migratePersistedProgress(frozenV2);
+    expect(migratedV2?.schemaVersion).toBe(SAVE_SCHEMA_VERSION);
+    expect(migratedV2?.scrap).toBe(8400);
+    expect(migratedV2?.turretSlots[0]?.isUnlocked).toBe(true);
+    expect(migratedV2?.dropSlots[1]?.level).toBe(2);
+    expect(migratedV2?.directivesClaimedCount).toBe(0);
+
+    const frozenV3PocFinal = {
+      ...frozenV2,
+      schemaVersion: 3,
+      turretSlots: [
+        {
+          ...frozenV2.turretSlots[0],
+          evolution: 'ricochet_carbine',
+        },
+      ],
+      directives: { ricochet: 2, chain_arc: 1 },
+      directivesClaimedCount: 2,
+      settings: { alwaysAutoFire: true, soundMuted: false, autoDeployDrops: true },
+    };
+
+    const migratedV3 = migratePersistedProgress(frozenV3PocFinal);
+    expect(migratedV3?.turretSlots[0]?.evolution).toBe('ricochet_carbine');
+    expect(migratedV3?.directives?.ricochet).toBe(2);
+    expect(migratedV3?.directives?.chain_arc).toBe(1);
+    expect(migratedV3?.directivesClaimedCount).toBe(2);
+    expect(migratedV3?.settings.autoDeployDrops).toBe(true);
+  });
 });

@@ -2,6 +2,11 @@ export type GamePhase = 'idle' | 'playing' | 'paused' | 'wave_clear' | 'defeat';
 
 export type SpeedMultiplier = 1 | 2 | 3 | 5;
 
+export type PlanetSectorId =
+  | 'creek_twilight'
+  | 'cyberstan_forge'
+  | 'menkent_scorched';
+
 export type EnemyType =
   | 'drop_trooper'
   | 'shield_breacher'
@@ -261,6 +266,8 @@ export interface GameState {
   directivesClaimedCount: number;
   pendingDirectiveChoices: DirectiveId[] | null;
   mainShotCounter: number;
+  detectorAngleRad: number;
+  detectorDirection: 1 | -1;
   wave: WaveState;
   stats: GameStats;
 }

@@ -1,3 +1,4 @@
+import { ARENA_WIDTH } from '../engine/config';
 import type { GameEvent, Vector2D } from '../engine/types';
 
 interface SparkParticle {
@@ -31,6 +32,26 @@ interface DropBeamEffect {
   maxLife: number;
 }
 
+interface DropshipEffect {
+  active: boolean;
+  targetX: number;
+  targetY: number;
+  fromLeft: boolean;
+  elapsed: number;
+  duration: number;
+  isHeavy: boolean;
+}
+
+interface BattleScar {
+  active: boolean;
+  x: number;
+  y: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  isCrater: boolean;
+}
+
 interface ArcEffect {
   active: boolean;
   points: Vector2D[];
@@ -53,6 +74,8 @@ interface FloatingText {
 const SPARK_POOL_SIZE = 320;
 const RING_POOL_SIZE = 64;
 const BEAM_POOL_SIZE = 12;
+const DROPSHIP_POOL_SIZE = 6;
+const SCAR_POOL_SIZE = 48;
 const ARC_POOL_SIZE = 24;
 const TEXT_POOL_SIZE = 72;
 
@@ -60,11 +83,15 @@ export class ParticlePool {
   private readonly sparks: SparkParticle[];
   private readonly rings: RingEffect[];
   private readonly beams: DropBeamEffect[];
+  private readonly dropships: DropshipEffect[];
+  private readonly scars: BattleScar[];
   private readonly arcs: ArcEffect[];
   private readonly texts: FloatingText[];
   private sparkCursor = 0;
   private ringCursor = 0;
   private beamCursor = 0;
+  private dropshipCursor = 0;
+  private scarCursor = 0;
   private arcCursor = 0;
   private textCursor = 0;
   private wallFlashIntensity = 0;
@@ -101,11 +128,31 @@ export class ParticlePool {
       maxLife: 0.45,
     }));
 
+    this.dropships = Array.from({ length: DROPSHIP_POOL_SIZE }, () => ({
+      active: false,
+      targetX: 200,
+      targetY: 320,
+      fromLeft: true,
+      elapsed: 0,
+      duration: 1.35,
+      isHeavy: false,
+    }));
+
+    this.scars = Array.from({ length: SCAR_POOL_SIZE }, () => ({
+      active: false,
+      x: 0,
+      y: 0,
+      radius: 12,
+      life: 0,
+      maxLife: 9,
+      isCrater: false,
+    }));
+
     this.arcs = Array.from({ length: ARC_POOL_SIZE }, () => ({
       active: false,
       points: [],
       life: 0,
-      maxLife: 0.2,
+      maxLife: 0.22,
     }));
 
     this.texts = Array.from({ length: TEXT_POOL_SIZE }, () => ({
@@ -125,6 +172,8 @@ export class ParticlePool {
     for (let i = 0; i < this.sparks.length; i++) this.sparks[i]!.active = false;
     for (let i = 0; i < this.rings.length; i++) this.rings[i]!.active = false;
     for (let i = 0; i < this.beams.length; i++) this.beams[i]!.active = false;
+    for (let i = 0; i < this.dropships.length; i++) this.dropships[i]!.active = false;
+    for (let i = 0; i < this.scars.length; i++) this.scars[i]!.active = false;
     for (let i = 0; i < this.arcs.length; i++) this.arcs[i]!.active = false;
     for (let i = 0; i < this.texts.length; i++) this.texts[i]!.active = false;
     this.wallFlashIntensity = 0;
@@ -166,6 +215,8 @@ export class ParticlePool {
         case 'DROP_LANDED': {
           const isTitan = ev.dropType === 'factory_strider';
           this.spawnBeam(ev.x, ev.y, isTitan ? 44 : 26, isTitan ? 0.6 : 0.42);
+          this.spawnDropship(ev.x, ev.y, isTitan);
+          this.spawnScar(ev.x, ev.y, isTitan ? 38 : 24, true, 12);
           this.spawnRing(ev.x, ev.y, ev.impactRadius, 0.42, '#FF2E4C');
           for (let j = 0; j < (isTitan ? 32 : 18); j++) {
             const angle = Math.random() * Math.PI * 2;
@@ -183,15 +234,16 @@ export class ParticlePool {
           this.spawnText(
             ev.x,
             ev.y - 26,
-            isTitan ? 'FACTORY STRIDER DEPLOYED!' : 'ORBITAL DROP!',
+            isTitan ? 'FACTORY STRIDER DEPLOYED!' : 'DROPSHIP DELIVERY!',
             '#FF4D6D',
-            isTitan ? 13 : 11,
+            isTitan ? 13 : 10.5,
             1.1,
           );
           break;
         }
 
         case 'DEPLOYED_UNIT_DESTROYED': {
+          this.spawnScar(ev.x, ev.y, 20, true, 10);
           this.spawnRing(ev.x, ev.y, 34, 0.3, '#EF4444');
           for (let j = 0; j < 14; j++) {
             const angle = Math.random() * Math.PI * 2;
@@ -245,6 +297,7 @@ export class ParticlePool {
                 : ev.unitType === 'factory_strider'
                   ? '#FF2E4C'
                   : '#F97316';
+          this.spawnScar(ev.x, ev.y, Math.min(30, ev.radius * 0.45), true, 9);
           this.spawnRing(ev.x, ev.y, ev.radius, 0.28, color);
           for (let j = 0; j < 12; j++) {
             const angle = Math.random() * Math.PI * 2;
@@ -269,6 +322,7 @@ export class ParticlePool {
 
         case 'ENEMY_KILLED': {
           const isBoss = ev.enemyType === 'orbital_commander';
+          this.spawnScar(ev.x, ev.y, isBoss ? 28 : 11, isBoss, isBoss ? 14 : 8);
           const count = isBoss ? 36 : 10;
           for (let j = 0; j < count; j++) {
             const angle = Math.random() * Math.PI * 2;
@@ -280,7 +334,7 @@ export class ParticlePool {
               Math.sin(angle) * speed,
               0.26 + Math.random() * 0.25,
               isBoss ? 3.5 : 2.3,
-              j % 3 === 0 ? '#38BDF8' : j % 3 === 1 ? '#F59E0B' : '#EF4444',
+              j % 3 === 0 ? '#FACC15' : j % 3 === 1 ? '#38BDF8' : '#EF4444',
             );
           }
           if (isBoss) {
@@ -318,6 +372,20 @@ export class ParticlePool {
 
     if (this.wallFlashIntensity > 0) {
       this.wallFlashIntensity = Math.max(0, this.wallFlashIntensity - safeDt * 2.8);
+    }
+
+    for (let i = 0; i < this.scars.length; i++) {
+      const s = this.scars[i]!;
+      if (!s.active) continue;
+      s.life -= safeDt;
+      if (s.life <= 0) s.active = false;
+    }
+
+    for (let i = 0; i < this.dropships.length; i++) {
+      const d = this.dropships[i]!;
+      if (!d.active) continue;
+      d.elapsed += safeDt;
+      if (d.elapsed >= d.duration) d.active = false;
     }
 
     for (let i = 0; i < this.sparks.length; i++) {
@@ -367,6 +435,29 @@ export class ParticlePool {
     }
   }
 
+  public renderGroundEffects(ctx: CanvasRenderingContext2D): void {
+    for (let i = 0; i < this.scars.length; i++) {
+      const s = this.scars[i]!;
+      if (!s.active) continue;
+      const alpha = Math.min(1, s.life / Math.min(3, s.maxLife));
+      ctx.save();
+      ctx.globalAlpha = alpha * (s.isCrater ? 0.55 : 0.4);
+      ctx.fillStyle = '#05070B';
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (s.isCrater) {
+        ctx.strokeStyle = 'rgba(239, 68, 68, 0.35)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.radius * 0.72, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
   public render(ctx: CanvasRenderingContext2D): void {
     // 0. Descending Orbital Drop Beams
     for (let i = 0; i < this.beams.length; i++) {
@@ -401,7 +492,7 @@ export class ParticlePool {
       ctx.arc(r.x, r.y, radius, 0, Math.PI * 2);
       ctx.stroke();
 
-      ctx.globalAlpha = alpha * 0.2;
+      ctx.globalAlpha = alpha * 0.18;
       ctx.fillStyle = r.color;
       ctx.fill();
       ctx.restore();
@@ -446,6 +537,13 @@ export class ParticlePool {
     }
     ctx.globalAlpha = 1;
 
+    // 2.5 Swooping Automaton Dropships overhead
+    for (let i = 0; i < this.dropships.length; i++) {
+      const d = this.dropships[i]!;
+      if (!d.active) continue;
+      this.drawDropship(ctx, d);
+    }
+
     // 3. Floating damage & scrap numbers
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -461,6 +559,73 @@ export class ParticlePool {
       ctx.fillText(t.text, t.x, t.y);
     }
     ctx.globalAlpha = 1;
+  }
+
+  private drawDropship(ctx: CanvasRenderingContext2D, d: DropshipEffect): void {
+    const t = Math.max(0, Math.min(1, d.elapsed / d.duration));
+    // Smooth swoop-in (0..0.3), brief hover (0.3..0.55), fast exit bank (0.55..1.0)
+    const startX = d.fromLeft ? -70 : ARENA_WIDTH + 70;
+    const endX = d.fromLeft ? ARENA_WIDTH + 80 : -80;
+    let x = d.targetX;
+    let y = d.targetY - 26;
+    let tilt = 0;
+
+    if (t < 0.3) {
+      const k = 1 - Math.pow(1 - t / 0.3, 2);
+      x = startX + (d.targetX - startX) * k;
+      y = d.targetY - 64 + 38 * k;
+      tilt = (d.fromLeft ? 0.14 : -0.14) * (1 - k);
+    } else if (t > 0.55) {
+      const k = Math.pow((t - 0.55) / 0.45, 2);
+      x = d.targetX + (endX - d.targetX) * k;
+      y = d.targetY - 26 - 52 * k;
+      tilt = (d.fromLeft ? -0.18 : 0.18) * k;
+    }
+
+    const scale = d.isHeavy ? 1.25 : 0.95;
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(tilt);
+    ctx.scale(scale, scale);
+
+    // Shadow cast onto terrain below
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+    ctx.beginPath();
+    ctx.ellipse(0, 26, 30, 9, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Twin VTOL crimson thruster plumes
+    ctx.fillStyle = 'rgba(255, 46, 76, 0.75)';
+    ctx.fillRect(-26, 6, 9, 12);
+    ctx.fillRect(17, 6, 9, 12);
+    ctx.fillStyle = '#FFE4E6';
+    ctx.fillRect(-24, 7, 5, 6);
+    ctx.fillRect(19, 7, 5, 6);
+
+    // Angular Automaton Dropship hull
+    ctx.fillStyle = '#181B22';
+    ctx.strokeStyle = '#64748B';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-34, -4);
+    ctx.lineTo(-18, -14);
+    ctx.lineTo(18, -14);
+    ctx.lineTo(34, -4);
+    ctx.lineTo(28, 8);
+    ctx.lineTo(-28, 8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Crimson cockpit optics & engine pods
+    ctx.fillStyle = '#FF2E4C';
+    ctx.fillRect(-8, -9, 16, 4);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(-30, -2, 12, 9);
+    ctx.fillRect(18, -2, 12, 9);
+
+    ctx.restore();
   }
 
   private spawnSpark(
@@ -512,6 +677,36 @@ export class ParticlePool {
     b.width = width;
     b.life = maxLife;
     b.maxLife = maxLife;
+  }
+
+  private spawnDropship(x: number, y: number, isHeavy: boolean): void {
+    const d = this.dropships[this.dropshipCursor]!;
+    this.dropshipCursor = (this.dropshipCursor + 1) % DROPSHIP_POOL_SIZE;
+    d.active = true;
+    d.targetX = x;
+    d.targetY = y;
+    d.fromLeft = x >= ARENA_WIDTH / 2;
+    d.elapsed = 0;
+    d.duration = isHeavy ? 1.55 : 1.25;
+    d.isHeavy = isHeavy;
+  }
+
+  private spawnScar(
+    x: number,
+    y: number,
+    radius: number,
+    isCrater: boolean,
+    maxLife: number,
+  ): void {
+    const s = this.scars[this.scarCursor]!;
+    this.scarCursor = (this.scarCursor + 1) % SCAR_POOL_SIZE;
+    s.active = true;
+    s.x = x;
+    s.y = y;
+    s.radius = radius;
+    s.life = maxLife;
+    s.maxLife = maxLife;
+    s.isCrater = isCrater;
   }
 
   private spawnArc(points: Vector2D[]): void {

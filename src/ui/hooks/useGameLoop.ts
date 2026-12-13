@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { soundFX } from '../../audio/soundFX';
+import { getWavePropagandaDispatch } from '../../engine/config';
 import { createInitialState, reduceWithEvents } from '../../engine/reducer';
 import { extractPersistedProgress } from '../../engine/selectors';
 import { stepSimulation } from '../../engine/tick';
@@ -147,11 +148,12 @@ export function useGameLoop(): UseGameLoopResult {
       ) {
         rendererRef.current?.clearEffects();
         const w = nextState.wave.currentWave;
-        const msg =
-          w % 5 === 0
-            ? `WAVE ${w} // ORBITAL COMMANDER SIGNATURE DETECTED`
-            : `WAVE ${w} // HUMAN ASSAULT SQUAD DETECTED — COMMENCING TERMINATION`;
-        showBanner(msg);
+        showBanner(getWavePropagandaDispatch(w), w % 5 === 0 ? 3400 : 2600);
+        if (w % 5 === 0) {
+          soundFX.playWarHorn();
+        } else {
+          soundFX.playVoxChirp();
+        }
       }
 
       if (PERSISTING_ACTIONS.has(action.type) && nextState !== prevState) {

@@ -3,8 +3,11 @@ import {
   AIM_MAX_RAD,
   AIM_MIN_RAD,
   buildWaveSpawnQueue,
+  getPlanetSectorForWave,
+  getSectorControlPercent,
   getWaveBaseEnemyCount,
   getWaveClearBonus,
+  getWavePropagandaDispatch,
   MAIN_TOWER_CONFIG,
   MAIN_TOWER_MUZZLE_Y,
   MAIN_TOWER_X,
@@ -20,8 +23,10 @@ import {
   computeWallDamageTaken,
   extractPersistedProgress,
   getMainTowerUpgradeCost,
+  getMissionEfficiencyRating,
   getTurretUpgradeCost,
   getWallUpgradeCost,
+  isPointInDetectorBeam,
 } from './selectors';
 import { acquireTurretTarget, spawnEnemy, stepSimulation } from './tick';
 import type { EnemyEntity, GameState } from './types';
@@ -647,6 +652,32 @@ describe('Cyborg’s Fortress Defense Pure Engine', () => {
 
       expect(after5x.enemies[0]?.y).toBeCloseTo(after1x.enemies[0]?.y ?? 0, 5);
       expect(after5x.stats.totalShotsFired).toBe(after1x.stats.totalShotsFired);
+    });
+
+    it('rotates Planet Sectors every 10 waves, tracks Detector spotlight crit illumination, and grades mission efficiency', () => {
+      expect(getPlanetSectorForWave(1).id).toBe('creek_twilight');
+      expect(getPlanetSectorForWave(10).id).toBe('creek_twilight');
+      expect(getPlanetSectorForWave(11).id).toBe('cyberstan_forge');
+      expect(getPlanetSectorForWave(21).id).toBe('menkent_scorched');
+      expect(getSectorControlPercent(1)).toBe(10);
+      expect(getSectorControlPercent(10)).toBe(100);
+      expect(getWavePropagandaDispatch(5)).toContain('ORBITAL COMMANDER');
+
+      expect(getMissionEfficiencyRating(1).grade).toBe('S');
+      expect(getMissionEfficiencyRating(0.7).grade).toBe('A');
+      expect(getMissionEfficiencyRating(0.4).grade).toBe('B');
+      expect(getMissionEfficiencyRating(0.1).grade).toBe('C');
+
+      // Straight up (-PI/2): target at (200, 300) is inside beam; target at (40, 500) is outside
+      expect(isPointInDetectorBeam(200, 300, -Math.PI / 2)).toBe(true);
+      expect(isPointInDetectorBeam(40, 500, -Math.PI / 2)).toBe(false);
+
+      // Detector spotlight sweeps smoothly during simulation
+      let state = createInitialState();
+      state = gameReducer(state, { type: 'START_WAVE' });
+      const initialAngle = state.detectorAngleRad;
+      const next = stepSimulation(state, 50, () => 0.5).state;
+      expect(next.detectorAngleRad).not.toBe(initialAngle);
     });
   });
 });

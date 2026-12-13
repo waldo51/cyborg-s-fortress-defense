@@ -1,5 +1,9 @@
 import {
   ARENA_WIDTH,
+  DETECTOR_CRIT_BONUS,
+  DETECTOR_MAX_RAD,
+  DETECTOR_MIN_RAD,
+  DETECTOR_SWEEP_SPEED_RAD_PER_SEC,
   ENEMY_BLUEPRINTS,
   getWaveClearBonus,
   getWaveHpMultiplier,
@@ -19,6 +23,7 @@ import {
   computeWallDamageTaken,
   getAvailableDirectiveChoices,
   getUnclaimedDirectiveCount,
+  isPointInDetectorBeam,
 } from './selectors';
 import type {
   DeployedUnitEntity,
@@ -437,7 +442,17 @@ function stepSingleSubstep(
   const ricochetRank = state.directives.ricochet ?? 0;
   const salvageRank = state.directives.salvage_overclock ?? 0;
 
-  // 1. Passive Fabricator Wall Regeneration & Orbital Drop Cooldowns
+  // 1. Passive Fabricator Wall Regeneration, Detector Tower Sweep & Drop Cooldowns
+  state.detectorAngleRad +=
+    state.detectorDirection * DETECTOR_SWEEP_SPEED_RAD_PER_SEC * dtSec;
+  if (state.detectorAngleRad >= DETECTOR_MAX_RAD) {
+    state.detectorAngleRad = DETECTOR_MAX_RAD;
+    state.detectorDirection = -1;
+  } else if (state.detectorAngleRad <= DETECTOR_MIN_RAD) {
+    state.detectorAngleRad = DETECTOR_MIN_RAD;
+    state.detectorDirection = 1;
+  }
+
   if (state.wall.hpRegenPerSec > 0 && state.wall.hp < state.wall.maxHp) {
     state.wall.hp = Math.min(
       state.wall.maxHp,
@@ -1002,8 +1017,20 @@ function stepSingleSubstep(
           projectileConsumed = true;
           break;
         } else {
+          // Detector Tower spotlight grants +25% bonus crit chance on illuminated targets!
+          const illuminated = isPointInDetectorBeam(
+            enemy.x,
+            enemy.y,
+            state.detectorAngleRad,
+          );
+          const bonusCrit =
+            !p.isCritical && illuminated && rng() < DETECTOR_CRIT_BONUS;
+          const isEffectiveCrit = p.isCritical || bonusCrit;
+          const rawShotDamage = bonusCrit
+            ? Math.round(p.damage * state.mainTower.critMultiplier)
+            : p.damage;
           const mitigatedDmg = computeMitigatedDamage(
-            p.damage,
+            rawShotDamage,
             enemy.armor,
             p.armorPenetration,
             enemy.armorShred,
@@ -1018,7 +1045,7 @@ function stepSingleSubstep(
             x: enemy.x,
             y: enemy.y,
             damage: mitigatedDmg,
-            isCrit: p.isCritical,
+            isCrit: isEffectiveCrit,
           });
 
           if (p.triggerChainArc) {

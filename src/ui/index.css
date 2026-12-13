@@ -12,8 +12,52 @@
     padding: 0;
     overflow: hidden;
     overscroll-behavior: none;
-    background-color: #060b16;
+    background-color: #05060a;
     -webkit-tap-highlight-color: transparent;
     -webkit-touch-callout: none;
+  }
+}
+
+@layer utilities {
+  .clip-chamfer {
+    clip-path: polygon(
+      10px 0%,
+      100% 0%,
+      100% calc(100% - 10px),
+      calc(100% - 10px) 100%,
+      0% 100%,
+      0% 10px
+    );
+  }
+
+  .clip-chamfer-sm {
+    clip-path: polygon(
+      6px 0%,
+      100% 0%,
+      100% calc(100% - 6px),
+      calc(100% - 6px) 100%,
+      0% 100%,
+      0% 6px
+    );
+  }
+
+  .hazard-stripe {
+    background-image: repeating-linear-gradient(
+      -45deg,
+      rgba(245, 158, 11, 0.28),
+      rgba(245, 158, 11, 0.28) 6px,
+      rgba(15, 17, 23, 0.9) 6px,
+      rgba(15, 17, 23, 0.9) 12px
+    );
+  }
+
+  .crt-scanlines {
+    background-image: repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0.022) 0px,
+      rgba(255, 255, 255, 0.022) 1px,
+      transparent 1px,
+      transparent 3px
+    );
   }
 }

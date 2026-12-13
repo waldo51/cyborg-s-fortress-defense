@@ -1,21 +1,36 @@
 import {
   ARENA_HEIGHT,
   ARENA_WIDTH,
+  DETECTOR_HALF_CONE_RAD,
+  getPlanetSectorForWave,
   MAIN_TOWER_MUZZLE_Y,
   MAIN_TOWER_X,
   MAIN_TOWER_Y,
   WALL_Y,
 } from '../engine/config';
+import { isPointInDetectorBeam } from '../engine/selectors';
 import type {
   DeployedUnitEntity,
   EnemyEntity,
   GameEvent,
   GameState,
   HazardZoneEntity,
+  PlanetSectorId,
   ProjectileEntity,
   TurretSlotState,
 } from '../engine/types';
 import { ParticlePool } from './particlePool';
+
+interface WeatherMote {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  alpha: number;
+}
+
+const WEATHER_MOTE_COUNT = 34;
 
 export interface CanvasViewportTransform {
   cssWidth: number;
@@ -28,8 +43,23 @@ export interface CanvasViewportTransform {
 
 export class CanvasRenderer {
   private readonly particles = new ParticlePool();
-  private staticBackdrop: OffscreenCanvas | HTMLCanvasElement | null = null;
+  private readonly backdropCache = new Map<
+    PlanetSectorId,
+    OffscreenCanvas | HTMLCanvasElement
+  >();
+  private readonly weatherMotes: WeatherMote[];
   private animTimeSec = 0;
+
+  constructor() {
+    this.weatherMotes = Array.from({ length: WEATHER_MOTE_COUNT }, (_, i) => ({
+      x: ((i * 73) % ARENA_WIDTH) + 5,
+      y: ((i * 97) % WALL_Y) + 5,
+      vx: -14 - (i % 5) * 6,
+      vy: 18 + (i % 4) * 12,
+      size: 1.4 + (i % 3) * 0.7,
+      alpha: 0.16 + (i % 4) * 0.08,
+    }));
+  }
 
   public ingestEvents(events: readonly GameEvent[]): void {
     this.particles.ingestEvents(events);
@@ -40,8 +70,19 @@ export class CanvasRenderer {
   }
 
   public updateEffects(dtSec: number): void {
-    this.animTimeSec += Math.min(dtSec, 0.05);
-    this.particles.update(dtSec);
+    const safeDt = Math.min(dtSec, 0.05);
+    this.animTimeSec += safeDt;
+    this.particles.update(safeDt);
+
+    for (let i = 0; i < this.weatherMotes.length; i++) {
+      const m = this.weatherMotes[i]!;
+      m.x += m.vx * safeDt;
+      m.y += m.vy * safeDt;
+      if (m.x < -8) m.x = ARENA_WIDTH + 6;
+      if (m.x > ARENA_WIDTH + 8) m.x = -6;
+      if (m.y > WALL_Y + 4) m.y = -6;
+      if (m.y < -8) m.y = WALL_Y;
+    }
   }
 
   public computeTransform(
@@ -76,12 +117,19 @@ export class CanvasRenderer {
     ctx.rect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
     ctx.clip();
 
-    // 1. Cached static battlefield & Fabricator Wall base
-    const backdrop = this.getOrCreateBackdrop();
+    // 1. Cached Planet Sector Warfront backdrop & Fabricator Wall base
+    const sector = getPlanetSectorForWave(state.wave.currentWave);
+    const backdrop = this.getOrCreateBackdrop(sector.id);
     ctx.drawImage(backdrop, 0, 0, ARENA_WIDTH, ARENA_HEIGHT);
 
-    // 2. Wall integrity glow & damage flash overlay
+    // 1.5 Persistent fading battle scars & shell craters on terrain
+    this.particles.renderGroundEffects(ctx);
+
+    // 2. Wall integrity glow, pulsing furnace vents & damage flash overlay
     this.drawWallStatusOverlay(ctx, state);
+
+    // 2.5 Sweeping Automaton Detector Tower crimson spotlight cone
+    this.drawDetectorSpotlight(ctx, state);
 
     // 3. Subtle turret range indicators during prep / pause / wave_clear
     if (state.phase !== 'playing') {
@@ -107,11 +155,11 @@ export class CanvasRenderer {
       }
     }
 
-    // 6. Enemies
+    // 6. Enemies (with Detector lock-on & status rings)
     for (let i = 0; i < state.enemies.length; i++) {
       const enemy = state.enemies[i];
       if (enemy) {
-        this.drawEnemy(ctx, enemy);
+        this.drawEnemy(ctx, enemy, state.detectorAngleRad);
       }
     }
 
@@ -134,14 +182,20 @@ export class CanvasRenderer {
     // 9. Central Automaton Grunt Bunker
     this.drawMainTower(ctx, state);
 
-    // 10. Object-pooled particles, drop beams, shockwaves, and floating numbers
+    // 9.5 Ambient planet weather motes (ash / snow / embers)
+    this.drawWeather(ctx, sector.weatherKind);
+
+    // 10. Object-pooled particles, dropships, drop beams, shockwaves & numbers
     this.particles.render(ctx);
 
     ctx.restore();
   }
 
-  private getOrCreateBackdrop(): OffscreenCanvas | HTMLCanvasElement {
-    if (this.staticBackdrop) return this.staticBackdrop;
+  private getOrCreateBackdrop(
+    sectorId: PlanetSectorId,
+  ): OffscreenCanvas | HTMLCanvasElement {
+    const cached = this.backdropCache.get(sectorId);
+    if (cached) return cached;
 
     let surface: OffscreenCanvas | HTMLCanvasElement;
     if (typeof OffscreenCanvas !== 'undefined') {
@@ -158,19 +212,67 @@ export class CanvasRenderer {
       | OffscreenCanvasRenderingContext2D
       | null;
     if (!bctx) {
-      this.staticBackdrop = surface;
+      this.backdropCache.set(sectorId, surface);
       return surface;
     }
 
+    // Sector-specific grimdark warfront terrain palette
     const bgGrad = bctx.createLinearGradient(0, 0, 0, ARENA_HEIGHT);
-    bgGrad.addColorStop(0, '#0B1324');
-    bgGrad.addColorStop(0.76, '#0F172A');
-    bgGrad.addColorStop(1, '#131C2E');
+    if (sectorId === 'cyberstan_forge') {
+      bgGrad.addColorStop(0, '#0A0E14');
+      bgGrad.addColorStop(0.75, '#121A24');
+      bgGrad.addColorStop(1, '#1A222D');
+    } else if (sectorId === 'menkent_scorched') {
+      bgGrad.addColorStop(0, '#14090A');
+      bgGrad.addColorStop(0.75, '#1D1010');
+      bgGrad.addColorStop(1, '#261414');
+    } else {
+      // Creek Twilight
+      bgGrad.addColorStop(0, '#080B13');
+      bgGrad.addColorStop(0.75, '#0E121E');
+      bgGrad.addColorStop(1, '#141724');
+    }
     bctx.fillStyle = bgGrad;
     bctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
 
-    // Tactical grid lines
-    bctx.strokeStyle = 'rgba(148, 163, 184, 0.065)';
+    // Organic warfront craters & rocky contours
+    bctx.fillStyle =
+      sectorId === 'menkent_scorched'
+        ? 'rgba(239, 68, 68, 0.06)'
+        : sectorId === 'cyberstan_forge'
+          ? 'rgba(148, 163, 184, 0.06)'
+          : 'rgba(15, 23, 42, 0.55)';
+    for (const [cx, cy, r] of [
+      [74, 142, 34],
+      [318, 210, 42],
+      [154, 348, 28],
+      [278, 468, 36],
+      [88, 512, 26],
+    ] as const) {
+      bctx.beginPath();
+      bctx.arc(cx, cy, r, 0, Math.PI * 2);
+      bctx.fill();
+    }
+
+    // Menkent volcanic magma cracks
+    if (sectorId === 'menkent_scorched') {
+      bctx.strokeStyle = 'rgba(249, 115, 22, 0.24)';
+      bctx.lineWidth = 2;
+      bctx.beginPath();
+      bctx.moveTo(42, 180);
+      bctx.lineTo(95, 225);
+      bctx.lineTo(132, 212);
+      bctx.moveTo(340, 320);
+      bctx.lineTo(286, 368);
+      bctx.lineTo(255, 392);
+      bctx.stroke();
+    }
+
+    // Subtle tactical radar grid
+    bctx.strokeStyle =
+      sectorId === 'menkent_scorched'
+        ? 'rgba(248, 113, 113, 0.055)'
+        : 'rgba(148, 163, 184, 0.048)';
     bctx.lineWidth = 1;
     for (let x = 40; x < ARENA_WIDTH; x += 40) {
       bctx.beginPath();
@@ -185,12 +287,6 @@ export class CanvasRenderer {
       bctx.stroke();
     }
 
-    // Mid-field Orbital Drop zone marker
-    bctx.strokeStyle = 'rgba(239, 68, 68, 0.08)';
-    bctx.setLineDash([6, 6]);
-    bctx.strokeRect(36, 260, ARENA_WIDTH - 72, 170);
-    bctx.setLineDash([]);
-
     // Range reference arcs from Central Grunt Bunker
     bctx.strokeStyle = 'rgba(239, 68, 68, 0.07)';
     bctx.setLineDash([4, 6]);
@@ -201,29 +297,39 @@ export class CanvasRenderer {
     }
     bctx.setLineDash([]);
 
-    // Top assault perimeter warning strip
-    bctx.fillStyle = 'rgba(239, 68, 68, 0.12)';
+    // Top assault perimeter hazard strip
+    bctx.fillStyle = 'rgba(225, 29, 72, 0.16)';
     bctx.fillRect(0, 0, ARENA_WIDTH, 16);
-    bctx.strokeStyle = 'rgba(239, 68, 68, 0.35)';
+    bctx.strokeStyle = 'rgba(239, 68, 68, 0.45)';
     bctx.beginPath();
     bctx.moveTo(0, 16);
     bctx.lineTo(ARENA_WIDTH, 16);
     bctx.stroke();
 
-    // Fabricator Wall fortification body (y = 608..720)
+    // Brutalist Automaton Fabricator Wall fortification (y = 608..720)
     const wallGrad = bctx.createLinearGradient(0, WALL_Y, 0, ARENA_HEIGHT);
-    wallGrad.addColorStop(0, '#334155');
-    wallGrad.addColorStop(0.25, '#1E293B');
-    wallGrad.addColorStop(1, '#0F172A');
+    wallGrad.addColorStop(0, '#272B33');
+    wallGrad.addColorStop(0.28, '#171A21');
+    wallGrad.addColorStop(1, '#0B0D12');
     bctx.fillStyle = wallGrad;
     bctx.fillRect(0, WALL_Y, ARENA_WIDTH, ARENA_HEIGHT - WALL_Y);
 
-    // Armored wall front battlement lip
-    bctx.fillStyle = '#475569';
-    bctx.fillRect(0, WALL_Y - 4, ARENA_WIDTH, 8);
+    // Diagonal hazard chevron trim along wall battlement
+    bctx.fillStyle = '#3B4252';
+    bctx.fillRect(0, WALL_Y - 5, ARENA_WIDTH, 9);
+    bctx.fillStyle = 'rgba(245, 158, 11, 0.28)';
+    for (let x = -10; x < ARENA_WIDTH; x += 22) {
+      bctx.beginPath();
+      bctx.moveTo(x, WALL_Y + 4);
+      bctx.lineTo(x + 8, WALL_Y - 5);
+      bctx.lineTo(x + 15, WALL_Y - 5);
+      bctx.lineTo(x + 7, WALL_Y + 4);
+      bctx.closePath();
+      bctx.fill();
+    }
 
-    // Wall armor seam plates
-    bctx.strokeStyle = '#0F172A';
+    // Armor seam ribs
+    bctx.strokeStyle = '#090A0E';
     bctx.lineWidth = 2;
     for (let x = 20; x < ARENA_WIDTH; x += 40) {
       bctx.beginPath();
@@ -232,22 +338,94 @@ export class CanvasRenderer {
       bctx.stroke();
     }
 
-    // Elevated central bunker pad behind the wall
-    bctx.fillStyle = '#0F172A';
-    bctx.strokeStyle = '#475569';
+    // Glowing Fabricator Wall furnace exhaust vents (flanking bunker)
+    for (const vx of [66, 122, 278, 334]) {
+      bctx.fillStyle = '#090A0E';
+      bctx.fillRect(vx - 12, WALL_Y + 54, 24, 14);
+      bctx.fillStyle = 'rgba(249, 115, 22, 0.65)';
+      bctx.fillRect(vx - 9, WALL_Y + 57, 18, 3);
+      bctx.fillRect(vx - 9, WALL_Y + 62, 18, 3);
+    }
+
+    // Elevated central Automaton bunker & Detector Tower base
+    bctx.fillStyle = '#0C0E14';
+    bctx.strokeStyle = '#525B6B';
     bctx.lineWidth = 2;
     bctx.beginPath();
-    bctx.roundRect(MAIN_TOWER_X - 30, WALL_Y + 12, 60, 62, 8);
+    bctx.roundRect(MAIN_TOWER_X - 30, WALL_Y + 12, 60, 62, 4);
     bctx.fill();
     bctx.stroke();
 
-    bctx.fillStyle = 'rgba(148, 163, 184, 0.14)';
-    bctx.font = '700 8.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+    const label =
+      sectorId === 'cyberstan_forge'
+        ? 'CYBERSTAN FORGE // FABRICATOR WALL'
+        : sectorId === 'menkent_scorched'
+          ? 'MENKENT HELLSCAPE // FABRICATOR WALL'
+          : 'CREEK TWILIGHT // FABRICATOR WALL';
+    bctx.fillStyle = 'rgba(239, 68, 68, 0.28)';
+    bctx.font = '700 8px ui-monospace, SFMono-Regular, Menlo, monospace';
     bctx.textAlign = 'center';
-    bctx.fillText('AUTOMATON COLLECTIVE // SECTOR 09', ARENA_WIDTH / 2, ARENA_HEIGHT - 14);
+    bctx.fillText(label, ARENA_WIDTH / 2, ARENA_HEIGHT - 12);
 
-    this.staticBackdrop = surface;
+    this.backdropCache.set(sectorId, surface);
     return surface;
+  }
+
+  private drawDetectorSpotlight(ctx: CanvasRenderingContext2D, state: GameState): void {
+    const ox = MAIN_TOWER_X;
+    const oy = MAIN_TOWER_MUZZLE_Y;
+    const beamLen = 580;
+    const startA = state.detectorAngleRad - DETECTOR_HALF_CONE_RAD;
+    const endA = state.detectorAngleRad + DETECTOR_HALF_CONE_RAD;
+
+    ctx.save();
+    const grad = ctx.createRadialGradient(ox, oy, 18, ox, oy, beamLen);
+    grad.addColorStop(0, 'rgba(255, 46, 76, 0.22)');
+    grad.addColorStop(0.55, 'rgba(239, 68, 68, 0.08)');
+    grad.addColorStop(1, 'rgba(239, 68, 68, 0)');
+
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(ox, oy);
+    ctx.arc(ox, oy, beamLen, startA, endA);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(255, 46, 76, 0.16)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(ox, oy);
+    ctx.lineTo(ox + Math.cos(startA) * beamLen, oy + Math.sin(startA) * beamLen);
+    ctx.moveTo(ox, oy);
+    ctx.lineTo(ox + Math.cos(endA) * beamLen, oy + Math.sin(endA) * beamLen);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawWeather(
+    ctx: CanvasRenderingContext2D,
+    kind: 'ash' | 'snow' | 'embers',
+  ): void {
+    ctx.save();
+    for (let i = 0; i < this.weatherMotes.length; i++) {
+      const m = this.weatherMotes[i]!;
+      ctx.globalAlpha = m.alpha;
+      if (kind === 'snow') {
+        ctx.strokeStyle = '#CBD5E1';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(m.x, m.y);
+        ctx.lineTo(m.x - 4, m.y + 6);
+        ctx.stroke();
+      } else if (kind === 'embers') {
+        ctx.fillStyle = i % 2 === 0 ? '#F97316' : '#FACC15';
+        ctx.fillRect(m.x, WALL_Y - m.y, m.size, m.size);
+      } else {
+        ctx.fillStyle = i % 3 === 0 ? '#F87171' : '#94A3B8';
+        ctx.fillRect(m.x, m.y, m.size, m.size);
+      }
+    }
+    ctx.restore();
   }
 
   private drawWallStatusOverlay(ctx: CanvasRenderingContext2D, state: GameState): void {
@@ -724,31 +902,49 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
-  private drawEnemy(ctx: CanvasRenderingContext2D, enemy: EnemyEntity): void {
+  private drawEnemy(
+    ctx: CanvasRenderingContext2D,
+    enemy: EnemyEntity,
+    detectorAngleRad: number,
+  ): void {
     ctx.save();
     ctx.translate(enemy.x, enemy.y);
 
     switch (enemy.type) {
       case 'drop_trooper': {
-        ctx.fillStyle = '#1D4ED8';
-        ctx.strokeStyle = '#93C5FD';
-        ctx.lineWidth = 1.4;
+        // Super-Earth shock trooper with iconic yellow cape flutter behind
+        ctx.fillStyle = '#EAB308';
+        ctx.beginPath();
+        ctx.moveTo(-6, -4);
+        ctx.lineTo(6, -4);
+        ctx.lineTo(4, -enemy.radius - 5);
+        ctx.lineTo(-4, -enemy.radius - 5);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#1E3A8A';
+        ctx.strokeStyle = '#FACC15';
+        ctx.lineWidth = 1.3;
         ctx.beginPath();
         ctx.arc(0, 0, enemy.radius, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
 
-        ctx.fillStyle = '#E0F2FE';
+        ctx.fillStyle = '#38BDF8';
         ctx.fillRect(-5, 1, 10, 3.5);
         break;
       }
 
       case 'shield_breacher': {
-        ctx.fillStyle = '#334155';
-        ctx.strokeStyle = '#60A5FA';
-        ctx.lineWidth = 1.8;
+        // Yellow cape behind heavy vanguard armor
+        ctx.fillStyle = '#CA8A04';
+        ctx.fillRect(-8, -enemy.radius - 3, 16, 6);
+
+        ctx.fillStyle = '#1E293B';
+        ctx.strokeStyle = '#FACC15';
+        ctx.lineWidth = 1.6;
         ctx.beginPath();
-        ctx.roundRect(-12, -12, 24, 22, 5);
+        ctx.roundRect(-12, -12, 24, 22, 4);
         ctx.fill();
         ctx.stroke();
 
@@ -812,6 +1008,20 @@ export class CanvasRenderer {
         ctx.fillRect(-5, -14, 10, 6);
         break;
       }
+    }
+
+    // Detector Tower spotlight target-lock diamond (+25% crit bonus!)
+    if (isPointInDetectorBeam(enemy.x, enemy.y, detectorAngleRad)) {
+      const r = enemy.radius + 7;
+      ctx.strokeStyle = '#FF2E4C';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(0, -r);
+      ctx.lineTo(r, 0);
+      ctx.lineTo(0, r);
+      ctx.lineTo(-r, 0);
+      ctx.closePath();
+      ctx.stroke();
     }
 
     const hpRatio = Math.max(0, Math.min(1, enemy.hp / enemy.maxHp));

@@ -1,10 +1,13 @@
 import {
   AIM_MAX_RAD,
   AIM_MIN_RAD,
+  DETECTOR_HALF_CONE_RAD,
   DIRECTIVE_CONFIGS,
   DIRECTIVE_WAVE_INTERVAL,
   getDropConfig,
   MAIN_TOWER_CONFIG,
+  MAIN_TOWER_MUZZLE_Y,
+  MAIN_TOWER_X,
   MAX_DIRECTIVE_RANK,
   MAX_UPGRADE_LEVEL,
   MULTI_SHOT_TIERS,
@@ -77,6 +80,31 @@ export function canEvolveTurret(slot: TurretSlotState): boolean {
     slot.evolution === null &&
     slot.level >= TURRET_EVOLUTION_REQUIRED_LEVEL
   );
+}
+
+export function isPointInDetectorBeam(
+  x: number,
+  y: number,
+  detectorAngleRad: number,
+): boolean {
+  const dx = x - MAIN_TOWER_X;
+  const dy = y - MAIN_TOWER_MUZZLE_Y;
+  if (dy >= 0) return false;
+  const angle = Math.atan2(dy, dx);
+  let delta = angle - detectorAngleRad;
+  while (delta > Math.PI) delta -= Math.PI * 2;
+  while (delta < -Math.PI) delta += Math.PI * 2;
+  return Math.abs(delta) <= DETECTOR_HALF_CONE_RAD;
+}
+
+export function getMissionEfficiencyRating(wallHpRatio: number): {
+  grade: string;
+  label: string;
+} {
+  if (wallHpRatio >= 0.9) return { grade: 'S', label: 'OPTIMAL COLLECTIVE EFFICIENCY' };
+  if (wallHpRatio >= 0.65) return { grade: 'A', label: 'EXEMPLARY DEFENSE' };
+  if (wallHpRatio >= 0.35) return { grade: 'B', label: 'ACCEPTABLE INTEGRITY' };
+  return { grade: 'C', label: 'CRITICAL STRUCTURAL WEAR' };
 }
 
 export function clampAimAngle(angleRad: number): number {

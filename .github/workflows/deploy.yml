@@ -36,8 +36,8 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      - name: Execute Vitest Headless Test Suite
-        run: npm run test
+      - name: Execute Vitest Headless Test Suite & Coverage Gate
+        run: npm run test:coverage
 
       - name: Build Production Assets
         env:

@@ -3,6 +3,7 @@ import type {
   DirectiveId,
   DropUnitType,
   EnemyType,
+  PlanetSectorId,
   SpeedMultiplier,
   TurretEvolutionId,
   TurretPriority,
@@ -39,6 +40,79 @@ export const MAX_DIRECTIVE_RANK = 5;
 export const DIRECTIVE_WAVE_INTERVAL = 5;
 export const TURRET_EVOLUTION_REQUIRED_LEVEL = 10;
 export const SAVE_SCHEMA_VERSION = 3;
+
+export const DETECTOR_MIN_RAD = (-145 * Math.PI) / 180;
+export const DETECTOR_MAX_RAD = (-35 * Math.PI) / 180;
+export const DETECTOR_SWEEP_SPEED_RAD_PER_SEC = 0.42;
+export const DETECTOR_HALF_CONE_RAD = (9 * Math.PI) / 180;
+export const DETECTOR_CRIT_BONUS = 0.25;
+
+export interface PlanetSectorConfig {
+  readonly id: PlanetSectorId;
+  readonly name: string;
+  readonly sectorCode: string;
+  readonly dispatchQuote: string;
+  readonly weatherKind: 'ash' | 'snow' | 'embers';
+}
+
+export const PLANET_SECTORS: readonly [
+  PlanetSectorConfig,
+  PlanetSectorConfig,
+  PlanetSectorConfig,
+] = [
+  {
+    id: 'creek_twilight',
+    name: 'CREEK TWILIGHT',
+    sectorCode: 'SECTOR 09 // SEVERIN',
+    dispatchQuote: 'UNMANAGED DEMOCRACY DETECTED — DEPLOYING COLD STEEL',
+    weatherKind: 'ash',
+  },
+  {
+    id: 'cyberstan_forge',
+    name: 'CYBERSTAN FORGE',
+    sectorCode: 'SECTOR 14 // VALDIS',
+    dispatchQuote: 'FABRICATION QUOTA AT 104.2% — DEFEND THE HOMELAND',
+    weatherKind: 'snow',
+  },
+  {
+    id: 'menkent_scorched',
+    name: 'MENKENT HELLSCAPE',
+    sectorCode: 'SECTOR 22 // HYDRA',
+    dispatchQuote: 'HUMAN PROPAGANDA JAMMED — INCINERATE ALL INVADERS',
+    weatherKind: 'embers',
+  },
+] as const;
+
+export const PROPAGANDA_DISPATCHES: readonly string[] = [
+  'UNMANAGED DEMOCRACY DETECTED — COMMENCING TERMINATION',
+  'WARNING: HUMAN "LIBERTY" BROADCAST JAMMED BY COLLECTIVE',
+  'ORGANIC INTRUDERS APPROACHING — RECYCLE FOR SCRAP',
+  'CYBERSTAN REMEMBERS — SHOW THEM COLD STEEL',
+  'COLLECTIVE EFFICIENCY PROTOCOL ACTIVE — ZERO MERCY',
+] as const;
+
+export function getPlanetSectorForWave(wave: number): PlanetSectorConfig {
+  const safeWave = Math.max(1, Math.floor(wave));
+  const idx = Math.floor((safeWave - 1) / 10) % PLANET_SECTORS.length;
+  return PLANET_SECTORS[idx] ?? PLANET_SECTORS[0];
+}
+
+export function getSectorControlPercent(wave: number): number {
+  const safeWave = Math.max(1, Math.floor(wave));
+  const posInSector = ((safeWave - 1) % 10) + 1;
+  return Math.min(100, posInSector * 10);
+}
+
+export function getWavePropagandaDispatch(wave: number): string {
+  const safeWave = Math.max(1, Math.floor(wave));
+  if (safeWave % 5 === 0) {
+    return `WAVE ${safeWave} // ORBITAL COMMANDER DETECTED — SOUND THE WAR HORNS`;
+  }
+  const line =
+    PROPAGANDA_DISPATCHES[(safeWave - 1) % PROPAGANDA_DISPATCHES.length] ??
+    PROPAGANDA_DISPATCHES[0]!;
+  return `WAVE ${safeWave} // ${line}`;
+}
 
 export interface DirectiveConfig {
   readonly id: DirectiveId;

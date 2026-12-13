@@ -147,6 +147,8 @@ export function createInitialState(): GameState {
     directivesClaimedCount: 0,
     pendingDirectiveChoices: null,
     mainShotCounter: 0,
+    detectorAngleRad: DEFAULT_AIM_RAD,
+    detectorDirection: 1,
     wave: {
       currentWave: 1,
       highestWave: 0,
