@@ -7,6 +7,7 @@ import { createInitialState, gameReducer } from '../engine/reducer';
 import { AimSliderBar } from './components/AimSliderBar';
 import { DirectiveModal } from './components/DirectiveModal';
 import { HUD } from './components/HUD';
+import { StratagemPanel } from './components/StratagemPanel';
 import { UpgradeDrawer } from './components/UpgradeDrawer';
 
 beforeAll(() => {
@@ -140,5 +141,27 @@ describe('UI Shell Contract Tests', () => {
       type: 'EVOLVE_TURRET',
       payload: { slotIndex: 1, evolution: 'napalm_mortar' },
     });
+  });
+
+  it('supports 1-tap Quick Cast and 4-arrow Overcharge D-pad input in StratagemPanel', () => {
+    const onCast = vi.fn();
+    const onClose = vi.fn();
+    render(<StratagemPanel onCast={onCast} onClose={onClose} />);
+
+    // Default selected is 380mm Orbital Barrage -> Quick Cast fires standard (overcharged: false)
+    fireEvent.click(screen.getByText(/QUICK CAST/i));
+    expect(onCast).toHaveBeenCalledWith('orbital_barrage', false);
+
+    // Switch to Jammer EMP (code: L, U, R, D), enter wrong arrow first to verify reset, then exact sequence
+    onCast.mockClear();
+    fireEvent.click(screen.getByText('EMP'));
+    fireEvent.click(screen.getByLabelText('Arrow Right')); // wrong -> resets
+    expect(onCast).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByLabelText('Arrow Left'));
+    fireEvent.click(screen.getByLabelText('Arrow Up'));
+    fireEvent.click(screen.getByLabelText('Arrow Right'));
+    fireEvent.click(screen.getByLabelText('Arrow Down'));
+    expect(onCast).toHaveBeenCalledWith('jammer_emp', true);
   });
 });

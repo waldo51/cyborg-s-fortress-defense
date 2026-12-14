@@ -20,6 +20,9 @@ function assertStateInvariants(state: GameState): void {
   expect(Number.isFinite(state.aim.aimAngleRad)).toBe(true);
   expect(state.hazardZones.length).toBeLessThanOrEqual(6);
   expect(state.enemyBeacons.length).toBeLessThanOrEqual(2);
+  expect(Number.isFinite(state.stratagemCharge)).toBe(true);
+  expect(state.stratagemCharge).toBeGreaterThanOrEqual(0);
+  expect(state.stratagemCharge).toBeLessThanOrEqual(100);
 
   for (const b of state.enemyBeacons) {
     expect(Number.isFinite(b.x)).toBe(true);
@@ -99,10 +102,21 @@ describe('Headless Multi-Wave Soak & Invariant Suite', () => {
       state = gameReducer(state, { type: 'TOGGLE_AUTO_DEPLOY_DROPS' });
       state = gameReducer(state, { type: 'START_WAVE' });
 
+      const stratagemOrder = ['orbital_barrage', 'jammer_emp', 'gunship_sweep'] as const;
+      let castIndex = 0;
+
       for (let tick = 0; tick < 500; tick++) {
         // Sweep aim smoothly across the firing arc
         const angle = -Math.PI * 0.85 + Math.sin(tick * 0.12) * 0.8;
         state = gameReducer(state, { type: 'AIM_MOVE', payload: { angleRad: angle } });
+        if (state.phase === 'playing' && state.stratagemCharge >= 100) {
+          const id = stratagemOrder[castIndex % stratagemOrder.length]!;
+          castIndex += 1;
+          state = gameReducer(state, {
+            type: 'CAST_STRATAGEM',
+            payload: { stratagemId: id, overcharged: castIndex % 2 === 1 },
+          });
+        }
         state = stepSimulation(state, 33, rng).state;
         assertStateInvariants(state);
 

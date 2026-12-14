@@ -57,6 +57,14 @@ interface EagleFlybyEffect {
   duration: number;
 }
 
+interface GunshipFlybyEffect {
+  active: boolean;
+  y: number;
+  elapsed: number;
+  duration: number;
+  overcharged: boolean;
+}
+
 interface BattleScar {
   active: boolean;
   x: number;
@@ -92,6 +100,7 @@ const BEAM_POOL_SIZE = 12;
 const DROPSHIP_POOL_SIZE = 6;
 const HELLPOD_POOL_SIZE = 6;
 const EAGLE_POOL_SIZE = 4;
+const GUNSHIP_POOL_SIZE = 4;
 const SCAR_POOL_SIZE = 48;
 const ARC_POOL_SIZE = 24;
 const TEXT_POOL_SIZE = 72;
@@ -103,6 +112,7 @@ export class ParticlePool {
   private readonly dropships: DropshipEffect[];
   private readonly hellpods: HellpodEffect[];
   private readonly eagles: EagleFlybyEffect[];
+  private readonly gunships: GunshipFlybyEffect[];
   private readonly scars: BattleScar[];
   private readonly arcs: ArcEffect[];
   private readonly texts: FloatingText[];
@@ -112,6 +122,7 @@ export class ParticlePool {
   private dropshipCursor = 0;
   private hellpodCursor = 0;
   private eagleCursor = 0;
+  private gunshipCursor = 0;
   private scarCursor = 0;
   private arcCursor = 0;
   private textCursor = 0;
@@ -174,6 +185,14 @@ export class ParticlePool {
       duration: 0.58,
     }));
 
+    this.gunships = Array.from({ length: GUNSHIP_POOL_SIZE }, () => ({
+      active: false,
+      y: 300,
+      elapsed: 0,
+      duration: 0.72,
+      overcharged: false,
+    }));
+
     this.scars = Array.from({ length: SCAR_POOL_SIZE }, () => ({
       active: false,
       x: 0,
@@ -211,6 +230,7 @@ export class ParticlePool {
     for (let i = 0; i < this.dropships.length; i++) this.dropships[i]!.active = false;
     for (let i = 0; i < this.hellpods.length; i++) this.hellpods[i]!.active = false;
     for (let i = 0; i < this.eagles.length; i++) this.eagles[i]!.active = false;
+    for (let i = 0; i < this.gunships.length; i++) this.gunships[i]!.active = false;
     for (let i = 0; i < this.scars.length; i++) this.scars[i]!.active = false;
     for (let i = 0; i < this.arcs.length; i++) this.arcs[i]!.active = false;
     for (let i = 0; i < this.texts.length; i++) this.texts[i]!.active = false;
@@ -335,8 +355,11 @@ export class ParticlePool {
                 : ev.unitType === 'factory_strider'
                   ? '#FF2E4C'
                   : '#F97316';
-          this.spawnScar(ev.x, ev.y, Math.min(30, ev.radius * 0.45), true, 9);
+          this.spawnScar(ev.x, ev.y, Math.min(34, ev.radius * 0.45), true, 9);
           this.spawnRing(ev.x, ev.y, ev.radius, 0.28, color);
+          if (ev.radius >= 65) {
+            this.spawnBeam(ev.x, ev.y, ev.radius >= 80 ? 34 : 22, 0.34);
+          }
           for (let j = 0; j < 12; j++) {
             const angle = Math.random() * Math.PI * 2;
             const speed = 50 + Math.random() * 110;
@@ -423,6 +446,77 @@ export class ParticlePool {
           break;
         }
 
+        case 'STRATAGEM_CAST': {
+          const label =
+            ev.stratagemId === 'orbital_barrage'
+              ? ev.overcharged
+                ? 'OVERCHARGED 380MM BARRAGE!'
+                : '380MM ORBITAL BARRAGE!'
+              : ev.stratagemId === 'gunship_sweep'
+                ? ev.overcharged
+                  ? 'OVERCHARGED GUNSHIP WING!'
+                  : 'GUNSHIP SWEEP INBOUND!'
+                : null;
+          if (label) {
+            this.spawnText(
+              ARENA_WIDTH / 2,
+              190,
+              label,
+              ev.overcharged ? '#FACC15' : '#FF4D6D',
+              ev.overcharged ? 13.5 : 12,
+              1.15,
+            );
+          }
+          break;
+        }
+
+        case 'EMP_WAVE_TRIGGERED': {
+          const originX = ARENA_WIDTH / 2;
+          const originY = 620;
+          this.spawnRing(originX, originY, 680, 0.65, '#38BDF8');
+          this.spawnRing(originX, originY, 540, 0.52, '#FF2E4C');
+          if (ev.overcharged) {
+            this.spawnRing(originX, originY, 620, 0.72, '#FACC15');
+          }
+          for (let j = 0; j < 26; j++) {
+            const angle = -Math.PI + Math.random() * Math.PI;
+            const speed = 110 + Math.random() * 210;
+            this.spawnSpark(
+              originX + (Math.random() - 0.5) * 180,
+              originY - 12,
+              Math.cos(angle) * speed,
+              Math.sin(angle) * speed,
+              0.35 + Math.random() * 0.25,
+              2.8,
+              j % 2 === 0 ? '#38BDF8' : '#FDE047',
+            );
+          }
+          this.spawnText(
+            ARENA_WIDTH / 2,
+            240,
+            ev.overcharged ? 'OVERCHARGED EMP JAMMER!' : 'COLLECTIVE EMP JAMMER!',
+            ev.overcharged ? '#FACC15' : '#38BDF8',
+            ev.overcharged ? 13.5 : 12,
+            1.2,
+          );
+          break;
+        }
+
+        case 'GUNSHIP_SWEPT': {
+          this.spawnGunshipFlyby(ev.y, ev.overcharged);
+          for (const gx of [75, 160, 240, 325]) {
+            this.spawnScar(gx, ev.y, 20, true, 10);
+            this.spawnRing(
+              gx,
+              ev.y,
+              ev.overcharged ? 54 : 42,
+              0.38,
+              ev.overcharged ? '#FACC15' : '#FF2E4C',
+            );
+          }
+          break;
+        }
+
         case 'ENEMY_KILLED': {
           const isBoss = ev.enemyType === 'orbital_commander';
           this.spawnScar(ev.x, ev.y, isBoss ? 28 : 11, isBoss, isBoss ? 14 : 8);
@@ -503,6 +597,13 @@ export class ParticlePool {
       if (!e.active) continue;
       e.elapsed += safeDt;
       if (e.elapsed >= e.duration) e.active = false;
+    }
+
+    for (let i = 0; i < this.gunships.length; i++) {
+      const g = this.gunships[i]!;
+      if (!g.active) continue;
+      g.elapsed += safeDt;
+      if (g.elapsed >= g.duration) g.active = false;
     }
 
     for (let i = 0; i < this.sparks.length; i++) {
@@ -670,6 +771,11 @@ export class ParticlePool {
       if (!e.active) continue;
       this.drawEagleFlyby(ctx, e);
     }
+    for (let i = 0; i < this.gunships.length; i++) {
+      const g = this.gunships[i]!;
+      if (!g.active) continue;
+      this.drawGunshipFlyby(ctx, g);
+    }
 
     // 3. Floating damage & scrap numbers
     ctx.textAlign = 'center';
@@ -826,6 +932,60 @@ export class ParticlePool {
     ctx.restore();
   }
 
+  private drawGunshipFlyby(ctx: CanvasRenderingContext2D, g: GunshipFlybyEffect): void {
+    const t = Math.max(0, Math.min(1, g.elapsed / g.duration));
+    const x = ARENA_WIDTH + 75 - (ARENA_WIDTH + 150) * t;
+
+    ctx.save();
+    // Sweeping crimson laser swath across the target corridor
+    ctx.strokeStyle = g.overcharged
+      ? 'rgba(250, 204, 21, 0.5)'
+      : 'rgba(255, 46, 76, 0.55)';
+    ctx.lineWidth = g.overcharged ? 7 : 4.5;
+    ctx.beginPath();
+    ctx.moveTo(x - 10, g.y - 38);
+    ctx.lineTo(x - 10, g.y + 52);
+    ctx.stroke();
+
+    // Crimson thruster contrails trailing to the right
+    ctx.strokeStyle = 'rgba(255, 46, 76, 0.45)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(x + 22, g.y - 12);
+    ctx.lineTo(Math.min(ARENA_WIDTH + 40, x + 155), g.y - 12);
+    ctx.moveTo(x + 22, g.y + 12);
+    ctx.lineTo(Math.min(ARENA_WIDTH + 40, x + 155), g.y + 12);
+    ctx.stroke();
+
+    // Angular charcoal-and-crimson Automaton Gunship silhouette
+    ctx.translate(x, g.y);
+    ctx.fillStyle = '#14171F';
+    ctx.strokeStyle = g.overcharged ? '#FACC15' : '#FF2E4C';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-28, 0);
+    ctx.lineTo(-10, -14);
+    ctx.lineTo(14, -24);
+    ctx.lineTo(24, -18);
+    ctx.lineTo(18, -6);
+    ctx.lineTo(26, -4);
+    ctx.lineTo(26, 4);
+    ctx.lineTo(18, 6);
+    ctx.lineTo(24, 18);
+    ctx.lineTo(14, 24);
+    ctx.lineTo(-10, 14);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Glowing crimson nose sensor bar
+    ctx.fillStyle = '#FF2E4C';
+    ctx.fillRect(-18, -3, 12, 6);
+    ctx.fillStyle = '#FFE4E6';
+    ctx.fillRect(-16, -1.5, 6, 3);
+    ctx.restore();
+  }
+
   private spawnSpark(
     x: number,
     y: number,
@@ -906,6 +1066,16 @@ export class ParticlePool {
     e.y = y;
     e.elapsed = 0;
     e.duration = 0.58;
+  }
+
+  private spawnGunshipFlyby(y: number, overcharged: boolean): void {
+    const g = this.gunships[this.gunshipCursor]!;
+    this.gunshipCursor = (this.gunshipCursor + 1) % GUNSHIP_POOL_SIZE;
+    g.active = true;
+    g.y = y;
+    g.elapsed = 0;
+    g.duration = 0.72;
+    g.overcharged = overcharged;
   }
 
   private spawnScar(

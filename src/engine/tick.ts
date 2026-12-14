@@ -14,6 +14,7 @@ import {
   MAIN_TOWER_X,
   MAX_SIM_SUBSTEP_MS,
   MAX_TICK_DT_MS,
+  STRATAGEM_MAX_CHARGE,
   TURRET_ARCHETYPES,
   TURRET_FIRE_CONE_RAD,
   TURRET_TURN_RATE_RAD_PER_SEC,
@@ -170,6 +171,19 @@ export function spawnEnemy(
   };
 }
 
+function getKillStratagemCharge(type: EnemyType): number {
+  switch (type) {
+    case 'orbital_commander':
+      return 30;
+    case 'exo_walker':
+      return 15;
+    case 'shield_breacher':
+      return 10;
+    case 'drop_trooper':
+      return 7;
+  }
+}
+
 function handleEnemyKill(
   state: GameState,
   enemy: EnemyEntity,
@@ -187,6 +201,10 @@ function handleEnemyKill(
   state.wave.enemiesKilledThisWave += 1;
   state.stats.lifetimeKills += 1;
   state.stats.lifetimeScrapEarned += scrapEarned;
+  state.stratagemCharge = Math.min(
+    STRATAGEM_MAX_CHARGE,
+    state.stratagemCharge + getKillStratagemCharge(enemy.type),
+  );
   events.push({
     type: 'ENEMY_KILLED',
     enemyId: enemy.id,
@@ -428,6 +446,8 @@ function stepSingleSubstep(
     deployedUnits: initialState.deployedUnits.map((u) => ({ ...u })),
     hazardZones: initialState.hazardZones.map((z) => ({ ...z })),
     enemyBeacons: initialState.enemyBeacons.map((b) => ({ ...b })),
+    pendingBarrageShells: initialState.pendingBarrageShells.map((s) => ({ ...s })),
+    pendingGunshipPasses: initialState.pendingGunshipPasses.map((p) => ({ ...p })),
     enemies: initialState.enemies.map((e) => ({ ...e })),
     projectiles: initialState.projectiles.map((p) => ({
       ...p,
@@ -486,6 +506,7 @@ function stepSingleSubstep(
           state.dropSlots = deployed.state.dropSlots;
           state.deployedUnits = deployed.state.deployedUnits;
           state.enemies = deployed.state.enemies;
+          state.stratagemCharge = deployed.state.stratagemCharge;
           state.wave = deployed.state.wave;
           state.stats = deployed.state.stats;
           events.push(...deployed.events);
@@ -628,6 +649,191 @@ function stepSingleSubstep(
   }
   state.enemyBeacons = state.enemyBeacons.filter((b) => b.hp > 0);
 
+  // 2.3 Tick Pending Collective Stratagems (380mm Orbital Barrage & Gunship Sweep)
+  if (state.pendingBarrageShells.length > 0) {
+    const remainingShells: GameState['pendingBarrageShells'] = [];
+    for (let sIdx = 0; sIdx < state.pendingBarrageShells.length; sIdx++) {
+      const shell = state.pendingBarrageShells[sIdx]!;
+      shell.delayMs -= dtMs;
+      if (shell.delayMs > 0) {
+        remainingShells.push(shell);
+        continue;
+      }
+
+      events.push({
+        type: 'SPLASH_DETONATED',
+        x: shell.x,
+        y: shell.y,
+        radius: shell.radius,
+        unitType: shell.overcharged ? 'factory_strider' : 'grenadier',
+      });
+
+      for (let i = 0; i < state.enemies.length; i++) {
+        const enemy = state.enemies[i];
+        if (!enemy || enemy.hp <= 0) continue;
+        const dx = enemy.x - shell.x;
+        const dy = enemy.y - shell.y;
+        const r = shell.radius + enemy.radius;
+        if (dx * dx + dy * dy <= r * r) {
+          const dmg = computeMitigatedDamage(
+            shell.damage,
+            enemy.armor,
+            0.4,
+            enemy.armorShred,
+          );
+          enemy.hp -= dmg;
+          state.stats.totalDamageDealt += dmg;
+          events.push({
+            type: 'ENEMY_HIT',
+            enemyId: enemy.id,
+            x: enemy.x,
+            y: enemy.y,
+            damage: dmg,
+            isCrit: shell.overcharged,
+            isSplash: true,
+          });
+          if (enemy.hp <= 0) {
+            handleEnemyKill(state, enemy, events);
+          }
+        }
+      }
+
+      for (let bIdx = 0; bIdx < state.enemyBeacons.length; bIdx++) {
+        const beacon = state.enemyBeacons[bIdx];
+        if (!beacon || beacon.hp <= 0) continue;
+        const dx = beacon.x - shell.x;
+        const dy = beacon.y - shell.y;
+        const r = shell.radius + beacon.radius;
+        if (dx * dx + dy * dy <= r * r) {
+          beacon.hp -= shell.damage;
+          state.stats.totalDamageDealt += shell.damage;
+          events.push({
+            type: 'ENEMY_HIT',
+            enemyId: beacon.id,
+            x: beacon.x,
+            y: beacon.y,
+            damage: shell.damage,
+            isCrit: shell.overcharged,
+            isSplash: true,
+          });
+          if (beacon.hp <= 0) {
+            const bounty = Math.max(
+              1,
+              Math.round(beacon.scrapBounty * (1 + salvageRank * 0.18)),
+            );
+            state.scrap += bounty;
+            state.wave.scrapEarnedThisWave += bounty;
+            state.stats.lifetimeScrapEarned += bounty;
+            state.stratagemCharge = Math.min(
+              STRATAGEM_MAX_CHARGE,
+              state.stratagemCharge + 18,
+            );
+            events.push({
+              type: 'BEACON_DESTROYED',
+              beaconId: beacon.id,
+              beaconType: beacon.beaconType,
+              x: beacon.x,
+              y: beacon.y,
+              scrap: bounty,
+            });
+          }
+        }
+      }
+    }
+    state.pendingBarrageShells = remainingShells;
+  }
+
+  if (state.pendingGunshipPasses.length > 0) {
+    const remainingPasses: GameState['pendingGunshipPasses'] = [];
+    for (let gIdx = 0; gIdx < state.pendingGunshipPasses.length; gIdx++) {
+      const pass = state.pendingGunshipPasses[gIdx]!;
+      pass.delayMs -= dtMs;
+      if (pass.delayMs > 0) {
+        remainingPasses.push(pass);
+        continue;
+      }
+
+      events.push({
+        type: 'GUNSHIP_SWEPT',
+        y: pass.y,
+        overcharged: pass.overcharged,
+      });
+
+      for (let i = 0; i < state.enemies.length; i++) {
+        const enemy = state.enemies[i];
+        if (!enemy || enemy.hp <= 0) continue;
+        if (Math.abs(enemy.y - pass.y) <= 95 + enemy.radius) {
+          const dmg = computeMitigatedDamage(
+            pass.damage,
+            enemy.armor,
+            0.35,
+            enemy.armorShred,
+          );
+          enemy.hp -= dmg;
+          state.stats.totalDamageDealt += dmg;
+          if (pass.overcharged) {
+            const burnDps = Math.max(6, enemy.maxHp * 0.06);
+            enemy.burnDps = Math.max(enemy.burnDps, burnDps);
+            enemy.burnRemainingMs = Math.max(enemy.burnRemainingMs, 3500);
+          }
+          events.push({
+            type: 'ENEMY_HIT',
+            enemyId: enemy.id,
+            x: enemy.x,
+            y: enemy.y,
+            damage: dmg,
+            isCrit: pass.overcharged,
+            isSplash: true,
+          });
+          if (enemy.hp <= 0) {
+            handleEnemyKill(state, enemy, events);
+          }
+        }
+      }
+
+      for (let bIdx = 0; bIdx < state.enemyBeacons.length; bIdx++) {
+        const beacon = state.enemyBeacons[bIdx];
+        if (!beacon || beacon.hp <= 0) continue;
+        if (Math.abs(beacon.y - pass.y) <= 95 + beacon.radius) {
+          beacon.hp -= pass.damage;
+          state.stats.totalDamageDealt += pass.damage;
+          events.push({
+            type: 'ENEMY_HIT',
+            enemyId: beacon.id,
+            x: beacon.x,
+            y: beacon.y,
+            damage: pass.damage,
+            isCrit: pass.overcharged,
+            isSplash: true,
+          });
+          if (beacon.hp <= 0) {
+            const bounty = Math.max(
+              1,
+              Math.round(beacon.scrapBounty * (1 + salvageRank * 0.18)),
+            );
+            state.scrap += bounty;
+            state.wave.scrapEarnedThisWave += bounty;
+            state.stats.lifetimeScrapEarned += bounty;
+            state.stratagemCharge = Math.min(
+              STRATAGEM_MAX_CHARGE,
+              state.stratagemCharge + 18,
+            );
+            events.push({
+              type: 'BEACON_DESTROYED',
+              beaconId: beacon.id,
+              beaconType: beacon.beaconType,
+              x: beacon.x,
+              y: beacon.y,
+              scrap: bounty,
+            });
+          }
+        }
+      }
+    }
+    state.pendingGunshipPasses = remainingPasses;
+  }
+  state.enemyBeacons = state.enemyBeacons.filter((b) => b.hp > 0);
+
   // 2.5 Napalm Hazard Zones (from Napalm Mortar evolution)
   const liveZones: HazardZoneEntity[] = [];
   for (let z = 0; z < state.hazardZones.length; z++) {
@@ -705,7 +911,7 @@ function stepSingleSubstep(
       continue;
     }
 
-    const effectiveSpeed = enemy.speed * (1 - Math.min(0.7, enemy.slowFactor));
+    const effectiveSpeed = enemy.speed * (1 - Math.min(0.9, enemy.slowFactor));
     const targetY = WALL_Y - enemy.radius;
     if (enemy.y < targetY) {
       enemy.y += effectiveSpeed * dtSec;
@@ -1080,6 +1286,10 @@ function stepSingleSubstep(
           state.scrap += bounty;
           state.wave.scrapEarnedThisWave += bounty;
           state.stats.lifetimeScrapEarned += bounty;
+          state.stratagemCharge = Math.min(
+            STRATAGEM_MAX_CHARGE,
+            state.stratagemCharge + 18,
+          );
           events.push({
             type: 'BEACON_DESTROYED',
             beaconId: beacon.id,

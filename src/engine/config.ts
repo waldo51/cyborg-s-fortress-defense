@@ -5,6 +5,8 @@ import type {
   EnemyType,
   PlanetSectorId,
   SpeedMultiplier,
+  StratagemArrow,
+  StratagemId,
   TurretEvolutionId,
   TurretPriority,
   TurretSlotIndex,
@@ -61,6 +63,59 @@ export const ENEMY_BEACON_CONFIG = {
   eagleWallBaseDamage: 38,
   eagleUnitBaseDamage: 120,
 } as const;
+
+export const STRATAGEM_MAX_CHARGE = 100;
+export const STRATAGEM_INITIAL_CHARGE = 40;
+export const STRATAGEM_OVERCHARGE_REFUND = 25;
+
+export interface StratagemConfig {
+  readonly id: StratagemId;
+  readonly name: string;
+  readonly shortName: string;
+  readonly code: readonly [
+    StratagemArrow,
+    StratagemArrow,
+    StratagemArrow,
+    StratagemArrow,
+  ];
+  readonly standardSummary: string;
+  readonly overchargeSummary: string;
+}
+
+export const STRATAGEM_CONFIGS: readonly [
+  StratagemConfig,
+  StratagemConfig,
+  StratagemConfig,
+] = [
+  {
+    id: 'orbital_barrage',
+    name: '380mm Orbital Barrage',
+    shortName: '380mm',
+    code: ['R', 'D', 'U', 'U'],
+    standardSummary: '6 staggered artillery shells across hostile formations.',
+    overchargeSummary: '11 mega-shells (+40% dmg & blast) + 25% charge refund.',
+  },
+  {
+    id: 'jammer_emp',
+    name: 'Jammer EMP Pulse',
+    shortName: 'EMP',
+    code: ['L', 'U', 'R', 'D'],
+    standardSummary: 'Jams ALL enemy beacons, shreds 35% armor, freezes 3.5s.',
+    overchargeSummary: '5.5s freeze + heavy arena EMP blast + 25% charge refund.',
+  },
+  {
+    id: 'gunship_sweep',
+    name: 'Automaton Gunship Sweep',
+    shortName: 'Gunship',
+    code: ['U', 'R', 'D', 'R'],
+    standardSummary: 'Twin-engine gunship scorches mid-field with crimson lasers.',
+    overchargeSummary: 'Dual gunship passes + Thermite ignition + 25% charge refund.',
+  },
+] as const;
+
+export function getStratagemConfig(id: StratagemId): StratagemConfig {
+  return STRATAGEM_CONFIGS.find((s) => s.id === id) ?? STRATAGEM_CONFIGS[0];
+}
 
 export interface PlanetSectorConfig {
   readonly id: PlanetSectorId;

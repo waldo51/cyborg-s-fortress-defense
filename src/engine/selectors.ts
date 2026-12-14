@@ -5,6 +5,7 @@ import {
   DIRECTIVE_CONFIGS,
   DIRECTIVE_WAVE_INTERVAL,
   getDropConfig,
+  getStratagemConfig,
   MAIN_TOWER_CONFIG,
   MAIN_TOWER_MUZZLE_Y,
   MAIN_TOWER_X,
@@ -12,6 +13,7 @@ import {
   MAX_UPGRADE_LEVEL,
   MULTI_SHOT_TIERS,
   SAVE_SCHEMA_VERSION,
+  STRATAGEM_MAX_CHARGE,
   TURRET_ARCHETYPES,
   TURRET_EVOLUTION_REQUIRED_LEVEL,
   WALL_CONFIG,
@@ -24,6 +26,8 @@ import type {
   MainTowerState,
   MainTowerUpgradeStat,
   PersistedProgress,
+  StratagemArrow,
+  StratagemId,
   TurretEvolutionId,
   TurretSlotIndex,
   TurretSlotState,
@@ -105,6 +109,21 @@ export function getMissionEfficiencyRating(wallHpRatio: number): {
   if (wallHpRatio >= 0.65) return { grade: 'A', label: 'EXEMPLARY DEFENSE' };
   if (wallHpRatio >= 0.35) return { grade: 'B', label: 'ACCEPTABLE INTEGRITY' };
   return { grade: 'C', label: 'CRITICAL STRUCTURAL WEAR' };
+}
+
+export function isStratagemReady(state: GameState): boolean {
+  return state.stratagemCharge >= STRATAGEM_MAX_CHARGE;
+}
+
+export function evaluateStratagemCode(
+  stratagemId: StratagemId,
+  entered: readonly StratagemArrow[],
+): 'incomplete' | 'matched' | 'mismatch' {
+  const expected = getStratagemConfig(stratagemId).code;
+  for (let i = 0; i < entered.length; i++) {
+    if (entered[i] !== expected[i]) return 'mismatch';
+  }
+  return entered.length === expected.length ? 'matched' : 'incomplete';
 }
 
 export function clampAimAngle(angleRad: number): number {

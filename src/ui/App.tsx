@@ -1,22 +1,25 @@
 import { useState } from 'react';
-import { Award, Crosshair, Orbit, Play, RefreshCw, RotateCcw, Wrench } from 'lucide-react';
+import { Award, Crosshair, Orbit, Play, Radio, RefreshCw, RotateCcw, Wrench } from 'lucide-react';
 import { soundFX } from '../audio/soundFX';
 import {
   DROP_UNIT_CONFIGS,
   getPlanetSectorForWave,
   getSectorControlPercent,
+  STRATAGEM_MAX_CHARGE,
 } from '../engine/config';
 import {
   formatCompactNumber,
   getMissionEfficiencyRating,
   getUnclaimedDirectiveCount,
+  isStratagemReady,
 } from '../engine/selectors';
-import type { DropUnitType } from '../engine/types';
+import type { DropUnitType, StratagemId } from '../engine/types';
 import { AimSliderBar } from './components/AimSliderBar';
 import { DefeatModal } from './components/DefeatModal';
 import { DirectiveModal } from './components/DirectiveModal';
 import { HUD } from './components/HUD';
 import { SettingsModal } from './components/SettingsModal';
+import { StratagemPanel } from './components/StratagemPanel';
 import { UpgradeDrawer } from './components/UpgradeDrawer';
 import { useGameLoop } from './hooks/useGameLoop';
 import { usePointerAim } from './hooks/usePointerAim';
@@ -37,6 +40,7 @@ export function App() {
   } = useGameLoop();
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [stratagemOpen, setStratagemOpen] = useState(false);
 
   const pointerHandlers = usePointerAim({
     canvasRef,
@@ -73,6 +77,37 @@ export function App() {
     dispatch({ type: 'DEPLOY_DROP', payload: { dropType } });
   };
 
+  const handleOpenStratagem = () => {
+    if (!isStratagemReady(uiState)) return;
+    soundFX.unlock();
+    soundFX.playVoxChirp();
+    if (uiState.phase === 'playing') {
+      dispatch({ type: 'SET_PAUSED', payload: { paused: true } });
+    }
+    setStratagemOpen(true);
+  };
+
+  const handleCastStratagem = (stratagemId: StratagemId, overcharged: boolean) => {
+    setStratagemOpen(false);
+    dispatch({
+      type: 'CAST_STRATAGEM',
+      payload: { stratagemId, overcharged },
+    });
+  };
+
+  const handleCloseStratagem = () => {
+    setStratagemOpen(false);
+    if (uiState.phase === 'paused') {
+      dispatch({ type: 'SET_PAUSED', payload: { paused: false } });
+    }
+  };
+
+  const stratagemReady = isStratagemReady(uiState);
+  const stratagemPct = Math.min(
+    100,
+    Math.round((uiState.stratagemCharge / STRATAGEM_MAX_CHARGE) * 100),
+  );
+
   const unlockedDrops = uiState.dropSlots.filter((d) => d.isUnlocked);
   const activeSector = getPlanetSectorForWave(uiState.wave.currentWave);
   const sectorControlPct = getSectorControlPercent(uiState.wave.currentWave);
@@ -106,6 +141,49 @@ export function App() {
               <div className="rounded-md border border-red-500/60 bg-slate-950/90 px-3 py-1.5 text-center font-mono text-[10px] font-extrabold uppercase tracking-wider text-red-300 shadow-lg backdrop-blur">
                 {waveBanner}
               </div>
+            </div>
+          )}
+
+          {/* Collective Stratagem Charge & Terminal Trigger */}
+          {uiState.phase === 'playing' && (
+            <div className="pointer-events-none absolute right-2 top-11 z-10">
+              <button
+                type="button"
+                disabled={!stratagemReady}
+                onClick={handleOpenStratagem}
+                aria-label={
+                  stratagemReady
+                    ? 'Open Stratagem Terminal'
+                    : `Stratagem charging ${stratagemPct}%`
+                }
+                className={`clip-chamfer-sm pointer-events-auto relative flex min-w-[92px] flex-col items-end overflow-hidden border px-2 py-1 font-mono backdrop-blur transition ${
+                  stratagemReady
+                    ? 'animate-pulse border-amber-400 bg-red-950/90 text-amber-200 shadow-lg shadow-red-900/70 hover:bg-red-900 active:scale-95'
+                    : 'border-slate-700/80 bg-slate-950/75 text-slate-400'
+                }`}
+              >
+                <div
+                  className={`pointer-events-none absolute inset-y-0 left-0 transition-[width] duration-150 ${
+                    stratagemReady ? 'bg-amber-400/20' : 'bg-red-600/25'
+                  }`}
+                  style={{ width: `${stratagemPct}%` }}
+                />
+                <span className="relative z-10 flex items-center gap-1 text-[8.5px] font-black uppercase tracking-wider">
+                  <Radio
+                    className={`h-3 w-3 ${
+                      stratagemReady ? 'text-amber-300' : 'text-red-400/70'
+                    }`}
+                  />
+                  STRATAGEM
+                </span>
+                <span
+                  className={`relative z-10 text-[9.5px] font-extrabold ${
+                    stratagemReady ? 'text-amber-300' : 'text-slate-300'
+                  }`}
+                >
+                  {stratagemReady ? 'READY — TAP' : `${stratagemPct}%`}
+                </span>
+              </button>
             </div>
           )}
 
@@ -311,7 +389,7 @@ export function App() {
             </div>
           )}
 
-          {uiState.phase === 'paused' && !settingsOpen && (
+          {uiState.phase === 'paused' && !settingsOpen && !stratagemOpen && (
             <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center p-4">
               <div className="pointer-events-auto w-full max-w-[300px] rounded-xl border border-slate-700 bg-slate-950/95 p-4 text-center shadow-2xl backdrop-blur">
                 <h2 className="font-mono text-sm font-extrabold uppercase tracking-wider text-slate-100">
@@ -375,6 +453,14 @@ export function App() {
               }
             />
           )}
+
+        {/* Collective Stratagem Terminal Modal */}
+        {stratagemOpen && (
+          <StratagemPanel
+            onCast={handleCastStratagem}
+            onClose={handleCloseStratagem}
+          />
+        )}
 
         {/* Settings / Telemetry / Backup Modal */}
         {settingsOpen && (

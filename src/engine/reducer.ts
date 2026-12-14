@@ -9,6 +9,9 @@ import {
   MAX_UPGRADE_LEVEL,
   MULTI_SHOT_TIERS,
   SPEED_MULTIPLIERS,
+  STRATAGEM_INITIAL_CHARGE,
+  STRATAGEM_MAX_CHARGE,
+  STRATAGEM_OVERCHARGE_REFUND,
   TURRET_ARCHETYPES,
   TURRET_EVOLUTIONS,
 } from './config';
@@ -142,12 +145,15 @@ export function createInitialState(): GameState {
     deployedUnits: [],
     hazardZones: [],
     enemyBeacons: [],
+    pendingBarrageShells: [],
+    pendingGunshipPasses: [],
     enemies: [],
     projectiles: [],
     directives: createEmptyDirectives(),
     directivesClaimedCount: 0,
     pendingDirectiveChoices: null,
     mainShotCounter: 0,
+    stratagemCharge: STRATAGEM_INITIAL_CHARGE,
     detectorAngleRad: DEFAULT_AIM_RAD,
     detectorDirection: 1,
     wave: {
@@ -204,6 +210,8 @@ function launchWave(state: GameState, targetWave: number): GameState {
     deployedUnits: [],
     hazardZones: [],
     enemyBeacons: [],
+    pendingBarrageShells: [],
+    pendingGunshipPasses: [],
     enemies: [],
     projectiles: [],
     mainShotCounter: 0,
@@ -718,6 +726,174 @@ export function reduceWithEvents(
         },
         events: [],
       };
+
+    case 'CAST_STRATAGEM': {
+      if (state.phase !== 'playing' && state.phase !== 'paused') {
+        return { state, events: [] };
+      }
+      if (state.stratagemCharge < STRATAGEM_MAX_CHARGE) {
+        return { state, events: [] };
+      }
+      const { stratagemId, overcharged } = action.payload;
+      const nextCharge = overcharged ? STRATAGEM_OVERCHARGE_REFUND : 0;
+      const wavePower = Math.max(
+        state.mainTower.damage * 4,
+        75 * (1 + 0.35 * (state.wave.currentWave - 1)),
+      );
+      const events: GameEvent[] = [
+        { type: 'STRATAGEM_CAST', stratagemId, overcharged },
+      ];
+
+      if (stratagemId === 'orbital_barrage') {
+        const count = overcharged ? 11 : 6;
+        const radius = overcharged ? 86 : 66;
+        const damage = Math.round(wavePower * (overcharged ? 2.4 : 1.7));
+        const liveTargets = state.enemies.filter((e) => e.hp > 0);
+        const shells = Array.from({ length: count }, (_, idx) => {
+          const picked =
+            liveTargets.length > 0 ? liveTargets[idx % liveTargets.length] : undefined;
+          const x = picked
+            ? Math.max(36, Math.min(ARENA_WIDTH - 36, picked.x + ((idx % 3) - 1) * 24))
+            : 60 + ((idx * 71) % (ARENA_WIDTH - 120));
+          const y = picked
+            ? Math.max(90, Math.min(540, picked.y + ((idx % 2) === 0 ? -16 : 16)))
+            : 140 + ((idx * 67) % 360);
+          return {
+            x,
+            y,
+            delayMs: 80 + idx * (overcharged ? 130 : 190),
+            radius,
+            damage,
+            overcharged,
+          };
+        });
+
+        return {
+          state: {
+            ...state,
+            phase: 'playing',
+            stratagemCharge: nextCharge,
+            pendingBarrageShells: [...state.pendingBarrageShells, ...shells],
+          },
+          events,
+        };
+      }
+
+      if (stratagemId === 'gunship_sweep') {
+        const damage = Math.round(wavePower * (overcharged ? 2.1 : 1.45));
+        const passes = overcharged
+          ? [
+              { y: 240, delayMs: 60, damage, overcharged: true },
+              { y: 400, delayMs: 420, damage, overcharged: true },
+            ]
+          : [{ y: 310, delayMs: 60, damage, overcharged: false }];
+
+        return {
+          state: {
+            ...state,
+            phase: 'playing',
+            stratagemCharge: nextCharge,
+            pendingGunshipPasses: [...state.pendingGunshipPasses, ...passes],
+          },
+          events,
+        };
+      }
+
+      // Jammer EMP Pulse: executes immediately across entire arena!
+      const freezeMs = overcharged ? 5500 : 3500;
+      const empDamage = Math.round(wavePower * (overcharged ? 1.55 : 0.75));
+      const salvageRank = state.directives.salvage_overclock ?? 0;
+
+      let scrap = state.scrap;
+      let waveScrap = state.wave.scrapEarnedThisWave;
+      let waveKilled = state.wave.enemiesKilledThisWave;
+      let lifetimeKills = state.stats.lifetimeKills;
+      let lifetimeScrap = state.stats.lifetimeScrapEarned;
+      let totalDamageDealt = state.stats.totalDamageDealt;
+
+      // Instantly destroy & claim bounty on ALL active enemy Stratagem Beacons!
+      for (let b = 0; b < state.enemyBeacons.length; b++) {
+        const beacon = state.enemyBeacons[b]!;
+        const bounty = Math.max(
+          1,
+          Math.round(beacon.scrapBounty * (1 + salvageRank * 0.18)),
+        );
+        scrap += bounty;
+        waveScrap += bounty;
+        lifetimeScrap += bounty;
+        events.push({
+          type: 'BEACON_DESTROYED',
+          beaconId: beacon.id,
+          beaconType: beacon.beaconType,
+          x: beacon.x,
+          y: beacon.y,
+          scrap: bounty,
+        });
+      }
+
+      const updatedEnemies = state.enemies.map((e) => {
+        const next = { ...e };
+        next.slowFactor = Math.max(next.slowFactor, 0.9);
+        next.slowRemainingMs = Math.max(next.slowRemainingMs, freezeMs);
+        next.armorShred = Math.min(0.35, Math.max(next.armorShred, 0.35));
+        next.hp -= empDamage;
+        totalDamageDealt += empDamage;
+        events.push({
+          type: 'ENEMY_HIT',
+          enemyId: next.id,
+          x: next.x,
+          y: next.y,
+          damage: empDamage,
+          isCrit: overcharged,
+          isSplash: true,
+        });
+        if (next.hp <= 0) {
+          const bounty = Math.max(
+            1,
+            Math.round(next.scrapValue * (1 + salvageRank * 0.18)),
+          );
+          scrap += bounty;
+          waveScrap += bounty;
+          waveKilled += 1;
+          lifetimeKills += 1;
+          lifetimeScrap += bounty;
+          events.push({
+            type: 'ENEMY_KILLED',
+            enemyId: next.id,
+            enemyType: next.type,
+            x: next.x,
+            y: next.y,
+            scrap: bounty,
+          });
+        }
+        return next;
+      });
+
+      events.push({ type: 'EMP_WAVE_TRIGGERED', overcharged });
+
+      return {
+        state: {
+          ...state,
+          phase: 'playing',
+          scrap,
+          stratagemCharge: nextCharge,
+          enemyBeacons: [],
+          enemies: updatedEnemies.filter((e) => e.hp > 0),
+          wave: {
+            ...state.wave,
+            enemiesKilledThisWave: waveKilled,
+            scrapEarnedThisWave: waveScrap,
+          },
+          stats: {
+            ...state.stats,
+            lifetimeKills,
+            lifetimeScrapEarned: lifetimeScrap,
+            totalDamageDealt,
+          },
+        },
+        events,
+      };
+    }
 
     case 'HYDRATE_SAVE': {
       const { progress } = action.payload;

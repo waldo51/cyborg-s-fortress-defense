@@ -13,6 +13,8 @@ import {
   MAIN_TOWER_X,
   MAX_UPGRADE_LEVEL,
   MULTI_SHOT_TIERS,
+  STRATAGEM_MAX_CHARGE,
+  STRATAGEM_OVERCHARGE_REFUND,
   TURRET_ARCHETYPES,
   WALL_Y,
 } from './config';
@@ -21,12 +23,14 @@ import {
   clampAimAngle,
   computeMainTowerStats,
   computeWallDamageTaken,
+  evaluateStratagemCode,
   extractPersistedProgress,
   getMainTowerUpgradeCost,
   getMissionEfficiencyRating,
   getTurretUpgradeCost,
   getWallUpgradeCost,
   isPointInDetectorBeam,
+  isStratagemReady,
 } from './selectors';
 import { acquireTurretTarget, spawnEnemy, stepSimulation } from './tick';
 import type { EnemyEntity, GameState } from './types';
@@ -796,6 +800,145 @@ describe('Cyborg’s Fortress Defense Pure Engine', () => {
       const strafed = stepSimulation(eagleState, 30, () => 0.5);
       expect(strafed.events.some((e) => e.type === 'EAGLE_STRAFED')).toBe(true);
       expect(strafed.state.wall.hp).toBeLessThan(strafed.state.wall.maxHp);
+    });
+
+    it('evaluates 4-arrow Stratagem codes, builds charge on kills, and executes Orbital Barrage, Jammer EMP, and Gunship Sweep', () => {
+      // 1. Arrow code verification
+      expect(evaluateStratagemCode('orbital_barrage', ['R', 'D'])).toBe('incomplete');
+      expect(evaluateStratagemCode('orbital_barrage', ['R', 'D', 'U', 'U'])).toBe('matched');
+      expect(evaluateStratagemCode('orbital_barrage', ['R', 'L'])).toBe('mismatch');
+      expect(evaluateStratagemCode('jammer_emp', ['L', 'U', 'R', 'D'])).toBe('matched');
+      expect(evaluateStratagemCode('gunship_sweep', ['U', 'R', 'D', 'R'])).toBe('matched');
+
+      // 2. Kill-charge accumulation caps at STRATAGEM_MAX_CHARGE
+      let chargeState = createInitialState();
+      chargeState = gameReducer(chargeState, { type: 'START_WAVE' });
+      const initialCharge = chargeState.stratagemCharge;
+      expect(isStratagemReady(chargeState)).toBe(false);
+      chargeState = {
+        ...chargeState,
+        wave: { ...chargeState.wave, spawnQueue: [], totalEnemiesInWave: 2, enemiesSpawnedCount: 2 },
+        enemies: [
+          makeEnemy({ id: 'e_ch1', x: 200, y: 400, hp: 10, speed: 0 }),
+          makeEnemy({ id: 'e_ch2', x: 40, y: 100, hp: 500, speed: 0 }),
+        ],
+        projectiles: [
+          {
+            id: 'p_ch',
+            x: 200,
+            y: 406,
+            prevX: 200,
+            prevY: 406,
+            vx: 0,
+            vy: -400,
+            radius: 4.5,
+            damage: 50,
+            isCritical: false,
+            pierceRemaining: 0,
+            bouncesRemaining: 0,
+            hitEnemyIds: [],
+            source: 'main_tower',
+          },
+        ],
+      };
+      const afterKill = stepSimulation(chargeState, 25, () => 0.9).state;
+      expect(afterKill.stratagemCharge).toBe(initialCharge + 7);
+
+      // 3. Jammer EMP (overcharged): cancels beacons for Scrap, freezes enemies 90%, shreds armor, refunds 25 charge
+      let empState = createInitialState();
+      empState = gameReducer(empState, { type: 'START_WAVE' });
+      empState = gameReducer(empState, { type: 'SET_PAUSED', payload: { paused: true } });
+      empState = {
+        ...empState,
+        stratagemCharge: STRATAGEM_MAX_CHARGE,
+        wave: { ...empState.wave, spawnQueue: [] },
+        enemies: [makeEnemy({ id: 'e_emp', x: 200, y: 260, hp: 5000, maxHp: 5000, armor: 0.4 })],
+        enemyBeacons: [
+          {
+            id: 'b_emp',
+            beaconType: 'eagle_airstrike',
+            x: 200,
+            y: 300,
+            radius: 16,
+            hp: 100,
+            maxHp: 100,
+            countdownMs: 2000,
+            maxCountdownMs: 3600,
+            scrapBounty: 40,
+          },
+        ],
+      };
+      const empRes = reduceWithEvents(empState, {
+        type: 'CAST_STRATAGEM',
+        payload: { stratagemId: 'jammer_emp', overcharged: true },
+      });
+      expect(empRes.state.phase).toBe('playing');
+      expect(empRes.state.stratagemCharge).toBe(STRATAGEM_OVERCHARGE_REFUND);
+      expect(empRes.state.enemyBeacons).toHaveLength(0);
+      expect(empRes.state.scrap).toBe(40);
+      expect(empRes.state.enemies[0]?.slowFactor).toBe(0.9);
+      expect(empRes.state.enemies[0]?.armorShred).toBe(0.35);
+      expect(empRes.events.some((e) => e.type === 'EMP_WAVE_TRIGGERED')).toBe(true);
+      expect(empRes.events.some((e) => e.type === 'BEACON_DESTROYED')).toBe(true);
+
+      // 4. 380mm Orbital Barrage: standard queues 6 shells; overcharged queues 11 shells and detonates over ticks
+      let barrageState = createInitialState();
+      barrageState = gameReducer(barrageState, { type: 'START_WAVE' });
+      barrageState = {
+        ...barrageState,
+        stratagemCharge: STRATAGEM_MAX_CHARGE,
+        wave: { ...barrageState.wave, spawnQueue: [] },
+        enemies: [makeEnemy({ id: 'e_bar', x: 200, y: 260, hp: 5000, maxHp: 5000, speed: 0 })],
+      };
+      const stdBarrage = reduceWithEvents(barrageState, {
+        type: 'CAST_STRATAGEM',
+        payload: { stratagemId: 'orbital_barrage', overcharged: false },
+      });
+      expect(stdBarrage.state.pendingBarrageShells).toHaveLength(6);
+      expect(stdBarrage.state.stratagemCharge).toBe(0);
+
+      const ocBarrage = reduceWithEvents(barrageState, {
+        type: 'CAST_STRATAGEM',
+        payload: { stratagemId: 'orbital_barrage', overcharged: true },
+      });
+      expect(ocBarrage.state.pendingBarrageShells).toHaveLength(11);
+      expect(ocBarrage.state.stratagemCharge).toBe(STRATAGEM_OVERCHARGE_REFUND);
+
+      let simBar = ocBarrage.state;
+      let splashCount = 0;
+      for (let i = 0; i < 40; i++) {
+        const step = stepSimulation(simBar, 50, () => 0.9);
+        simBar = step.state;
+        splashCount += step.events.filter((e) => e.type === 'SPLASH_DETONATED').length;
+      }
+      expect(simBar.pendingBarrageShells).toHaveLength(0);
+      expect(splashCount).toBe(11);
+      expect(simBar.enemies[0]?.hp ?? 0).toBeLessThan(5000);
+
+      // 5. Automaton Gunship Sweep: overcharged queues 2 passes and applies Thermite burn
+      let gunState = createInitialState();
+      gunState = gameReducer(gunState, { type: 'START_WAVE' });
+      gunState = {
+        ...gunState,
+        stratagemCharge: STRATAGEM_MAX_CHARGE,
+        wave: { ...gunState.wave, spawnQueue: [] },
+        enemies: [makeEnemy({ id: 'e_gun', x: 200, y: 250, hp: 5000, maxHp: 5000, speed: 0 })],
+      };
+      const ocGun = reduceWithEvents(gunState, {
+        type: 'CAST_STRATAGEM',
+        payload: { stratagemId: 'gunship_sweep', overcharged: true },
+      });
+      expect(ocGun.state.pendingGunshipPasses).toHaveLength(2);
+      let simGun = ocGun.state;
+      let sweepEvents = 0;
+      for (let i = 0; i < 15; i++) {
+        const step = stepSimulation(simGun, 50, () => 0.9);
+        simGun = step.state;
+        sweepEvents += step.events.filter((e) => e.type === 'GUNSHIP_SWEPT').length;
+      }
+      expect(sweepEvents).toBe(2);
+      expect(simGun.pendingGunshipPasses).toHaveLength(0);
+      expect(simGun.enemies[0]?.burnRemainingMs ?? 0).toBeGreaterThan(0);
     });
   });
 });

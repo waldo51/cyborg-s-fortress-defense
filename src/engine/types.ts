@@ -9,6 +9,26 @@ export type PlanetSectorId =
 
 export type EnemyBeaconType = 'hellpod_reinforcement' | 'eagle_airstrike';
 
+export type StratagemId = 'orbital_barrage' | 'jammer_emp' | 'gunship_sweep';
+
+export type StratagemArrow = 'U' | 'D' | 'L' | 'R';
+
+export interface PendingBarrageShell {
+  readonly x: number;
+  readonly y: number;
+  delayMs: number;
+  readonly radius: number;
+  readonly damage: number;
+  readonly overcharged: boolean;
+}
+
+export interface PendingGunshipPass {
+  readonly y: number;
+  delayMs: number;
+  readonly damage: number;
+  readonly overcharged: boolean;
+}
+
 export interface EnemyBeaconEntity {
   readonly id: string;
   readonly beaconType: EnemyBeaconType;
@@ -277,12 +297,15 @@ export interface GameState {
   deployedUnits: DeployedUnitEntity[];
   hazardZones: HazardZoneEntity[];
   enemyBeacons: EnemyBeaconEntity[];
+  pendingBarrageShells: PendingBarrageShell[];
+  pendingGunshipPasses: PendingGunshipPass[];
   enemies: EnemyEntity[];
   projectiles: ProjectileEntity[];
   directives: Record<DirectiveId, number>;
   directivesClaimedCount: number;
   pendingDirectiveChoices: DirectiveId[] | null;
   mainShotCounter: number;
+  stratagemCharge: number; // 0..100
   detectorAngleRad: number;
   detectorDirection: 1 | -1;
   wave: WaveState;
@@ -322,6 +345,10 @@ export type GameAction =
   | { type: 'UPGRADE_DROP'; payload: { dropType: DropUnitType; count?: number } }
   | { type: 'DEPLOY_DROP'; payload: { dropType: DropUnitType; x?: number; y?: number } }
   | { type: 'TOGGLE_AUTO_DEPLOY_DROPS' }
+  | {
+      type: 'CAST_STRATAGEM';
+      payload: { stratagemId: StratagemId; overcharged: boolean };
+    }
   | { type: 'HYDRATE_SAVE'; payload: { progress: PersistedProgress } }
   | { type: 'RESET_SAVE' };
 
@@ -380,6 +407,20 @@ export type GameEvent =
       type: 'EAGLE_STRAFED';
       y: number;
       damageToWall: number;
+    }
+  | {
+      type: 'STRATAGEM_CAST';
+      stratagemId: StratagemId;
+      overcharged: boolean;
+    }
+  | {
+      type: 'EMP_WAVE_TRIGGERED';
+      overcharged: boolean;
+    }
+  | {
+      type: 'GUNSHIP_SWEPT';
+      y: number;
+      overcharged: boolean;
     }
   | {
       type: 'DROP_LANDED';

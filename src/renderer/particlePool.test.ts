@@ -53,6 +53,20 @@ describe('ParticlePool fixed-memory & comfort guards', () => {
           currentHp: 200,
           damageTaken: 12,
         });
+        burstEvents.push({
+          type: 'STRATAGEM_CAST',
+          stratagemId: 'orbital_barrage',
+          overcharged: true,
+        });
+        burstEvents.push({
+          type: 'EMP_WAVE_TRIGGERED',
+          overcharged: true,
+        });
+        burstEvents.push({
+          type: 'GUNSHIP_SWEPT',
+          y: 260,
+          overcharged: true,
+        });
       }
     }
 

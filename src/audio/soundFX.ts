@@ -60,6 +60,21 @@ class SoundFXController {
           this.playEagleStrafe();
           this.vibrate([20, 25, 20]);
           break;
+        case 'STRATAGEM_CAST':
+          if (ev.overcharged) {
+            this.playWarHorn();
+          } else {
+            this.playVoxChirp();
+          }
+          break;
+        case 'EMP_WAVE_TRIGGERED':
+          this.playEmpPulse(ev.overcharged);
+          this.vibrate([25, 20, 35]);
+          break;
+        case 'GUNSHIP_SWEPT':
+          this.playGunshipSweep(ev.overcharged);
+          this.vibrate([20, 15, 25]);
+          break;
         case 'DROP_LANDED':
           this.playOrbitalDropImpact();
           if (ev.dropType === 'factory_strider') {
@@ -158,6 +173,34 @@ class SoundFXController {
     this.playTone('square', 680, 920, 0.04, 0.03, 0);
     this.playTone('square', 520, 440, 0.045, 0.03, 0.05);
     this.playTone('square', 840, 620, 0.05, 0.028, 0.105);
+  }
+
+  public playCodeStep(stepIndex: number): void {
+    const baseFreq = 540 + stepIndex * 115;
+    this.playTone('square', baseFreq, baseFreq * 1.12, 0.055, 0.045);
+  }
+
+  public playCodeSuccess(): void {
+    this.playTone('square', 720, 1080, 0.07, 0.055, 0);
+    this.playTone('triangle', 1080, 1560, 0.14, 0.06, 0.06);
+  }
+
+  public playCodeError(): void {
+    this.playTone('sawtooth', 260, 140, 0.14, 0.065, 0);
+    this.playTone('sawtooth', 190, 110, 0.16, 0.06, 0.09);
+  }
+
+  private playEmpPulse(overcharged: boolean): void {
+    this.playTone('sine', 240, 36, overcharged ? 0.55 : 0.4, 0.13, 0);
+    this.playTone('sawtooth', 1650, 280, 0.32, 0.065, 0.03);
+    this.playTone('triangle', 920, 1800, 0.22, 0.05, 0.09);
+  }
+
+  private playGunshipSweep(overcharged: boolean): void {
+    this.playTone('sawtooth', 180, 420, 0.34, 0.08, 0);
+    this.playTone('square', 640, 220, 0.08, 0.055, 0.05);
+    this.playTone('square', 680, 240, 0.08, 0.055, 0.14);
+    this.playTone('square', 720, 260, 0.09, overcharged ? 0.07 : 0.055, 0.23);
   }
 
   private playShot(isMainTower: boolean, unitType?: string): void {

@@ -1,4 +1,4 @@
-import { ARENA_WIDTH, getDropConfig, WALL_Y } from './config';
+import { ARENA_WIDTH, getDropConfig, STRATAGEM_MAX_CHARGE, WALL_Y } from './config';
 import { computeDropUnitCombatStats } from './selectors';
 import type { DropUnitType, GameEvent, GameState } from './types';
 
@@ -111,6 +111,7 @@ export function executeOrbitalDrop(
   let lifetimeKills = state.stats.lifetimeKills;
   let lifetimeScrap = state.stats.lifetimeScrapEarned;
   let totalDamageDealt = state.stats.totalDamageDealt;
+  let stratagemCharge = state.stratagemCharge;
 
   const updatedEnemies = state.enemies.map((e) => ({ ...e }));
   for (let i = 0; i < updatedEnemies.length; i++) {
@@ -145,6 +146,15 @@ export function executeOrbitalDrop(
         waveKilled += 1;
         lifetimeKills += 1;
         lifetimeScrap += bounty;
+        const chargeGain =
+          enemy.type === 'orbital_commander'
+            ? 30
+            : enemy.type === 'exo_walker'
+              ? 15
+              : enemy.type === 'shield_breacher'
+                ? 10
+                : 7;
+        stratagemCharge = Math.min(STRATAGEM_MAX_CHARGE, stratagemCharge + chargeGain);
         events.push({
           type: 'ENEMY_KILLED',
           enemyId: enemy.id,
@@ -167,6 +177,7 @@ export function executeOrbitalDrop(
     state: {
       ...state,
       scrap,
+      stratagemCharge,
       nextEntityId,
       dropSlots: nextDrops,
       deployedUnits: [...state.deployedUnits, deployedUnit],
